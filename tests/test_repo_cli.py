@@ -6,7 +6,7 @@ import pytest
 from conftest import guard
 from organizer_support import init_repo
 
-SUBCOMMANDS = ("ls", "status")
+SUBCOMMANDS = ("ls", "status", "clone")
 
 
 def test_fixture_paths_are_disposable(code_root, tmp_path):

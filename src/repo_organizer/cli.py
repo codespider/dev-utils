@@ -12,7 +12,9 @@ import click
 
 from git_common.git import GitFailure, check_version, redact
 
+from . import clone as clone_mod
 from . import status as status_mod
+from . import urls
 from .config import LAYOUTS, Root, resolve_root, validate_root
 from .discovery import Discovery, discover
 from .errors import OperationFailed, UsageProblem
@@ -146,3 +148,22 @@ def status(opts: Options) -> int:
             _err(f"{row.repository}: {row.error}")
     status_mod.render(rows, click.echo)
     return 1 if any(r.error for r in rows) else 0
+
+
+@main.command("clone")
+@click.argument("url")
+@click.pass_obj
+@guarded
+def clone(opts: Options, url: str) -> int:
+    """Clone URL into the root (flat by default; see --layout).
+
+    Prints only the new repository's absolute path on stdout.
+    """
+    source = urls.parse(url)
+    root = _root(opts)
+    parts = clone_mod.destination_parts(source, opts.layout)
+    clone_mod.check_destination(root, parts, opts.layout)  # before running Git
+    check_version(root.path)
+    destination = clone_mod.clone(root, source, opts.layout, notify=_err)
+    click.echo(str(destination))
+    return 0
