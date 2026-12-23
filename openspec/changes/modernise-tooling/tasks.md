@@ -129,11 +129,11 @@ Work on `chore/modernise-tooling`. Every commit must leave the default tests gre
 
 ## 9. Final verification and push
 
-- [ ] 9.1 Run every quality gate and verify each exits 0: `uv lock --check`, `uv sync --locked`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy src tests`, `uv run pytest -q`, `uv run pytest -m packaging`, `uv build` (output outside the checkout), `openspec validate --all --strict`, `git diff --check`.
-- [ ] 9.2 Run the offline gates in the `sandbox-exec` network-deny profile: `uv run --frozen ruff check .`, `ruff format --check .`, `mypy src tests` and `pytest -q`. Verify each exits 0, with the same pass count as 9.1.
-- [ ] 9.3 Clean copy: from `git archive HEAD`, run `uv sync --locked` (temporary environment) and `uv build`. Verify that the wheel's METADATA has no `invoke`, and that the wheel installs into a fresh temporary virtual environment where `jwt-decode` (help and decode), `git-branch-cleanup` (help and a disposable-repo preview) and `repo` (`--root <tmp> ls`) all work from outside the checkout.
-- [ ] 9.4 Verify that the branch-cleanup and organizer test files pass with the same counts as the baseline, and that `uv tool list` / `which` output for the three commands is unchanged.
-- [ ] 9.5 Review `git log` and `git status`, push with `git push -u origin chore/modernise-tooling` (no force), and verify that `git ls-remote origin chore/modernise-tooling` equals the local HEAD.
+- [x] 9.1 Run every quality gate and verify each exits 0: `uv lock --check`, `uv sync --locked`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy src tests`, `uv run pytest -q`, `uv run pytest -m packaging`, `uv build` (output outside the checkout), `openspec validate --all --strict`, `git diff --check`.
+- [x] 9.2 Run the offline gates in the `sandbox-exec` network-deny profile: `uv run --frozen ruff check .`, `ruff format --check .`, `mypy src tests` and `pytest -q`. Verify each exits 0, with the same pass count as 9.1.
+- [x] 9.3 Clean copy: from `git archive HEAD`, run `uv sync --locked` (temporary environment) and `uv build`. Verify that the wheel's METADATA has no `invoke`, and that the wheel installs into a fresh temporary virtual environment where `jwt-decode` (help and decode), `git-branch-cleanup` (help and a disposable-repo preview) and `repo` (`--root <tmp> ls`) all work from outside the checkout.
+- [x] 9.4 Verify that the branch-cleanup and organizer test files pass with the same counts as the baseline, and that `uv tool list` / `which` output for the three commands is unchanged.
+- [x] 9.5 Review `git log` and `git status`, push with `git push -u origin chore/modernise-tooling` (no force), and verify that `git ls-remote origin chore/modernise-tooling` equals the local HEAD.
 
 ## Workflow follow-up
 
