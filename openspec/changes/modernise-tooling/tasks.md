@@ -97,17 +97,17 @@ Work on `chore/modernise-tooling`. Every commit must leave the default tests gre
 
 ## 7. Packaging metadata and sdist (commit: `build: improve package metadata and source distribution`)
 
-- [ ] 7.1 Add `description`, `readme`, `keywords`, `classifiers` and `[project.urls]` as in design.md §9. Verify with `git diff pyproject.toml` that name, version, licence, `requires-python`, scripts and discovery are unchanged.
-- [ ] 7.2 Add `MANIFEST.in` (graft tests, include uv.lock, the exclusions). Verify two things:
+- [x] 7.1 Add `description`, `readme`, `keywords`, `classifiers` and `[project.urls]` as in design.md §9. Verify with `git diff pyproject.toml` that name, version, licence, `requires-python`, scripts and discovery are unchanged.
+- [x] 7.2 Add `MANIFEST.in` (graft tests, include uv.lock, the exclusions). Verify two things:
   - an sdist built from a clean `git archive` copy contains every tracked `tests/*.py` and `uv.lock`;
   - an sdist built from a copy polluted with `__pycache__`, `.pyc`, cache directories, `.DS_Store` and `*~` files contains none of them, nor `.envrc`, `.idea`, `openspec` or `src/cli`.
-- [ ] 7.3 Extend `tests/test_packaging.py` with assertions for:
+- [x] 7.3 Extend `tests/test_packaging.py` with assertions for:
   - metadata fields (summary, markdown readme, URLs, keywords, classifiers, no `License ::`, no other Python minor version);
   - sdist completeness and exclusions;
   - a rebuilt-from-sdist wheel with an equal file list, entry points and METADATA.
 
   Verify that `uv run pytest -m packaging` passes.
-- [ ] 7.4 Check that the sdist works on its own:
+- [x] 7.4 Check that the sdist works on its own:
   - extract it into a temporary directory outside any Git repository;
   - run `UV_PROJECT_ENVIRONMENT=<tmp> uv sync --locked`;
   - run `uv run --frozen pytest -q` and confirm it exits 0 with no failures or skips;

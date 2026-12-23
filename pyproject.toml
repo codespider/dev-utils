@@ -1,14 +1,29 @@
 [project]
 name = "dev-utils"
 version = "0.1.0"
-description = ""
+description = "Command-line utilities for Git repository management, safe branch cleanup and JWT inspection and verification."
+readme = "README.md"
 authors = [{ name = "karthik", email = "karthikkannan@gmail.com" }]
 requires-python = ">=3.13"
 license = "MIT"
+keywords = ["git", "cli", "jwt", "jwks", "branch-cleanup", "repository"]
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Version Control :: Git",
+    "Topic :: Utilities",
+]
 dependencies = [
     "pyjwt[crypto]>=2.10.1",
     "click>=8.1",
 ]
+
+[project.urls]
+Repository = "https://github.com/codespider/dev-utils"
+Issues = "https://github.com/codespider/dev-utils/issues"
 
 [project.scripts]
 jwt-decode = "jwt_util:cli"
