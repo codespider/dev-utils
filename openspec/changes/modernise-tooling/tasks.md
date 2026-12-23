@@ -58,7 +58,7 @@ Work on `chore/modernise-tooling`. Every commit must leave the default tests gre
 
 ## 5. JWT error sanitisation (commit: `fix: sanitise JWT errors and preserve expected CLI behaviour`)
 
-- [ ] 5.1 Write the new tests first and confirm they FAIL against the commit-4 code:
+- [x] 5.1 Write the new tests first and confirm they FAIL against the commit-4 code:
   - exact fixed messages for every category in design.md §7;
   - sentinel tests: sentinel values in the URL password, the query and a scheme-less `--jwks`;
   - mocked `PyJWKClientConnectionError`, `URLError`, `HTTPError`, `OSError`, `PyJWKClientError`, `PyJWKSetError`, `InvalidKeyError`, `ExpiredSignatureError`, `InvalidAudienceError`, `InvalidIssuerError`, `DecodeError` and `JSONDecodeError` whose messages contain a sentinel;
@@ -67,13 +67,13 @@ Work on `chore/modernise-tooling`. Every commit must leave the default tests gre
   - a `RuntimeError(sentinel)` injected into `decode_no_verify`, which must report only `RuntimeError` plus the debug hint, exit 1, and no sentinel;
   - `JWT_DECODE_DEBUG=1`, which re-raises the injected error and shows a traceback for a malformed token;
   - direct calls to `decode_no_verify`/`format_timestamp_fields` propagating unexpected errors.
-- [ ] 5.2 Narrow the timestamp handler to `(TypeError, ValueError, OverflowError, OSError)`. Verify that the timestamp tests pass.
-- [ ] 5.3 Implement `JwtDecodeError`, phase-scoped input and JWKS handling, `_describe_jwt_error` and the CLI boundary handler with `JWT_DECODE_DEBUG`, as in design.md §7. Probe whether `cryptography` raises a bare `ValueError` for bad key material; if it does, map it and test it. Verify the following:
+- [x] 5.2 Narrow the timestamp handler to `(TypeError, ValueError, OverflowError, OSError)`. Verify that the timestamp tests pass.
+- [x] 5.3 Implement `JwtDecodeError`, phase-scoped input and JWKS handling, `_describe_jwt_error` and the CLI boundary handler with `JWT_DECODE_DEBUG`, as in design.md §7. Probe whether `cryptography` raises a bare `ValueError` for bad key material; if it does, map it and test it. Verify the following:
   - all JWT tests pass;
   - `uv run ruff check .` reports 0 findings with no `noqa`;
   - no `except Exception` exists outside the documented CLI boundary;
   - `rg 'str\(exc|\{exc\}|\{e\}' src/jwt_util.py` is empty.
-- [ ] 5.4 Verify that the whole default suite passes, then commit.
+- [x] 5.4 Verify that the whole default suite passes, then commit.
 
 ## 6. Static type checking (commit: `chore: enforce static type checking across source and tests`)
 

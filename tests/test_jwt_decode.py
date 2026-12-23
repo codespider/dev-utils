@@ -461,3 +461,401 @@ def test_non_json_jwks_response(monkeypatch: pytest.MonkeyPatch, keys: KeyPair) 
     )
     token = keys.sign(valid_claims())
     assert_expected_failure(run("--verify", "--jwks", JWKS_URL, token), token)
+
+
+# ---- sanitised error messages ----------------------------------------------
+
+SENTINEL = "s3ntinel-7f3a9c"
+
+MALFORMED = (
+    "Error: Malformed token: expected three base64url-encoded segments "
+    "with a JSON header and payload\n"
+)
+JWKS_URL_INVALID = "Error: Invalid --jwks URL\n"
+JWKS_UNREACHABLE = (
+    "Error: Could not retrieve the JWKS from the --jwks URL "
+    "(connection failed, timed out or returned an HTTP error)\n"
+)
+JWKS_NOT_JSON = "Error: The JWKS response is not valid JSON\n"
+JWKS_KEY_SET = "Error: The JWKS response does not contain a usable key set\n"
+JWKS_NO_KEY = (
+    "Error: The JWKS does not provide a signing key matching the token's key ID (kid)\n"
+)
+
+
+def assert_no_leak(result: Result, *secrets: str) -> None:
+    assert result.exit_code == 1, result
+    assert result.stdout == ""
+    assert "Traceback" not in result.stderr
+    for secret in secrets:
+        assert secret not in result.stdout
+        assert secret not in result.stderr
+
+
+@pytest.mark.parametrize("token", ["abc", "not.a.jwt", "   ", "a.b.c.d"])
+def test_malformed_token_message(token: str) -> None:
+    assert run(token).stderr == MALFORMED
+
+
+def test_non_utf8_input_message(tmp_path: Path) -> None:
+    token_file = tmp_path / "token.jwt"
+    token_file.write_bytes(b"\xff\xfe\xfa not utf-8")
+    result = run("--file", str(token_file))
+    assert result.stderr == "Error: Token input is not valid UTF-8 text\n"
+    assert result.exit_code == 1
+
+
+@pytest.mark.parametrize(
+    ("claims", "extra", "message"),
+    [
+        (
+            valid_claims(exp=int(time.time()) - 600),
+            ["--aud", "a"],
+            "Signature has expired",
+        ),
+        (
+            valid_claims(),
+            ["--aud", "b"],
+            "Invalid audience: the token's audience does not match --aud",
+        ),
+        (
+            valid_claims(),
+            [],
+            "Invalid audience: the token has an audience (aud) claim; "
+            "pass the expected value with --aud",
+        ),
+        (
+            valid_claims(),
+            ["--aud", "a", "--iss", "https://other.example.invalid"],
+            "Invalid issuer: the token's issuer does not match --iss",
+        ),
+        (
+            valid_claims(nbf=int(time.time()) + 3600),
+            ["--aud", "a"],
+            "The token is not yet valid (nbf or iat is in the future)",
+        ),
+        (
+            {k: v for k, v in valid_claims().items() if k != "aud"},
+            ["--aud", "a"],
+            "The token is missing the required 'aud' claim",
+        ),
+    ],
+    ids=[
+        "expired",
+        "wrong-aud",
+        "aud-not-expected",
+        "wrong-iss",
+        "not-yet-valid",
+        "missing-aud",
+    ],
+)
+def test_verification_failure_messages(
+    keys: KeyPair,
+    jwks: dict[str, Any],
+    claims: dict[str, Any],
+    extra: list[str],
+    message: str,
+) -> None:
+    result = run("--verify", "--jwks", JWKS_URL, *extra, keys.sign(claims))
+    assert result.stderr == f"Error: {message}\n"
+    assert result.exit_code == 1
+
+
+def test_unknown_key_message(keys: KeyPair, jwks: dict[str, Any]) -> None:
+    for token in (keys.sign(valid_claims(), kid="other"), unsigned(valid_claims())):
+        assert run("--verify", "--jwks", JWKS_URL, token).stderr == JWKS_NO_KEY
+
+
+def test_tampered_signature_message(keys: KeyPair, jwks: dict[str, Any]) -> None:
+    token = keys.sign(valid_claims())
+    other = keys.sign(valid_claims(sub="someone-else"))
+    forged = ".".join([*other.split(".")[:2], token.split(".")[2]])
+    result = run("--verify", "--jwks", JWKS_URL, "--aud", "a", forged)
+    assert result.stderr == "Error: Signature verification failed\n"
+
+
+def test_disallowed_algorithm_message(jwks: dict[str, Any]) -> None:
+    # A symmetric JWK paired with an HS256 token: the policy still only
+    # accepts RS/ES/PS algorithms, so verification must refuse it.
+    jwks["keys"] = [
+        {"kty": "oct", "k": "c2VjcmV0LXNlY3JldC1zZWNyZXQtc2VjcmV0", "kid": "k1"}
+    ]
+    token = jwt.encode(
+        valid_claims(),
+        "secret-secret-secret-secret-1234",
+        algorithm="HS256",
+        headers={"kid": "k1"},
+    )
+    result = run("--verify", "--jwks", JWKS_URL, "--aud", "a", token)
+    assert result.stderr == (
+        "Error: The token's algorithm is not allowed for JWKS verification\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("document", "expected"),
+    [
+        ({"keys": []}, JWKS_KEY_SET),
+        ({"nope": 1}, JWKS_KEY_SET),
+        ({"keys": {"a": 1}}, JWKS_KEY_SET),
+        ({"keys": ["not", "an", "object"]}, JWKS_KEY_SET),
+        ({"keys": [{"kty": "RSA", "n": "AA", "e": "AQAB", "kid": "k1"}]}, JWKS_KEY_SET),
+        ({"keys": [{"kty": "RSA", "n": 5, "e": "AQAB", "kid": "k1"}]}, JWKS_KEY_SET),
+        (["top", "level", "list"], JWKS_NO_KEY),
+    ],
+    ids=[
+        "empty-keys",
+        "no-keys-member",
+        "keys-not-a-list",
+        "keys-not-objects",
+        "rsa-invalid-numbers",
+        "rsa-non-string-member",
+        "not-an-object",
+    ],
+)
+def test_malformed_jwks_messages(
+    monkeypatch: pytest.MonkeyPatch, keys: KeyPair, document: Any, expected: str
+) -> None:
+    monkeypatch.setattr(jwt.PyJWKClient, "fetch_data", lambda self: document)
+    result = run("--verify", "--jwks", JWKS_URL, keys.sign(valid_claims()))
+    assert result.stderr == expected
+    assert result.exit_code == 1
+
+
+def test_non_json_jwks_message(monkeypatch: pytest.MonkeyPatch, keys: KeyPair) -> None:
+    body = f"<html>{SENTINEL}</html>".encode()
+    monkeypatch.setattr(
+        urllib.request, "urlopen", lambda *args, **kwargs: io.BytesIO(body)
+    )
+    result = run("--verify", "--jwks", JWKS_URL, keys.sign(valid_claims()))
+    assert result.stderr == JWKS_NOT_JSON
+    assert_no_leak(result, SENTINEL)
+
+
+@pytest.fixture
+def no_sockets(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make any attempted TCP connection fail the test loudly."""
+    import socket
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise AssertionError("unexpected network connection")
+
+    monkeypatch.setattr(socket, "create_connection", refuse)
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (f"https://user:{SENTINEL}@jwks.example.invalid/keys", JWKS_URL_INVALID),
+        (f"https://jwks.example.invalid:{SENTINEL}/keys", JWKS_URL_INVALID),
+        (f"notaurl-{SENTINEL}", JWKS_URL_INVALID),
+        # urllib parses "user" as an (unsupported) URL scheme and fails when
+        # opening it; scheme policy is unchanged, so this is a retrieval error.
+        (f"user:{SENTINEL}@jwks.example.invalid/keys", JWKS_UNREACHABLE),
+    ],
+    ids=["password", "non-numeric-port", "no-scheme", "no-scheme-userinfo"],
+)
+def test_invalid_jwks_url_is_not_echoed(
+    no_sockets: None, keys: KeyPair, url: str, expected: str
+) -> None:
+    result = run("--verify", "--jwks", url, keys.sign(valid_claims()))
+    assert result.stderr == expected
+    assert_no_leak(result, SENTINEL, url)
+
+
+def test_unreachable_jwks_url_query_is_not_echoed(
+    monkeypatch: pytest.MonkeyPatch, keys: KeyPair
+) -> None:
+    url = f"https://jwks.example.invalid/keys?access_token={SENTINEL}"
+
+    def failing(request: urllib.request.Request, *args: object, **kw: object) -> None:
+        raise urllib.error.URLError(f"cannot reach {request.full_url}")
+
+    monkeypatch.setattr(urllib.request, "urlopen", failing)
+    result = run("--verify", "--jwks", url, keys.sign(valid_claims()))
+    assert result.stderr == JWKS_UNREACHABLE
+    assert_no_leak(result, SENTINEL)
+
+
+def _retrieval_errors() -> list[tuple[BaseException, str]]:
+    import http.client
+
+    from jwt import exceptions as e
+
+    headers = http.client.HTTPMessage()
+    headers["Authorization"] = f"Bearer {SENTINEL}"
+    return [
+        (e.PyJWKClientConnectionError(SENTINEL), JWKS_UNREACHABLE),
+        (e.PyJWKClientError(SENTINEL), JWKS_NO_KEY),
+        (e.PyJWKSetError(SENTINEL), JWKS_KEY_SET),
+        (e.PyJWKError(SENTINEL), JWKS_KEY_SET),
+        (e.InvalidKeyError(SENTINEL), JWKS_KEY_SET),
+        (e.DecodeError(SENTINEL), MALFORMED),
+        (urllib.error.URLError(SENTINEL), JWKS_UNREACHABLE),
+        (
+            urllib.error.HTTPError(
+                f"https://x.invalid/?t={SENTINEL}", 401, SENTINEL, headers, None
+            ),
+            JWKS_UNREACHABLE,
+        ),
+        (ConnectionResetError(SENTINEL), JWKS_UNREACHABLE),
+        (http.client.IncompleteRead(SENTINEL.encode()), JWKS_UNREACHABLE),
+        (http.client.InvalidURL(SENTINEL), JWKS_URL_INVALID),
+        (json.JSONDecodeError(SENTINEL, SENTINEL, 0), JWKS_NOT_JSON),
+        (UnicodeDecodeError("utf-8", SENTINEL.encode(), 0, 1, SENTINEL), JWKS_NOT_JSON),
+        (ValueError(SENTINEL), JWKS_KEY_SET),
+        (TypeError(SENTINEL), JWKS_KEY_SET),
+        (AttributeError(SENTINEL), JWKS_KEY_SET),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    _retrieval_errors(),
+    ids=lambda v: type(v).__name__ if isinstance(v, BaseException) else "",
+)
+def test_jwks_retrieval_errors_are_sanitised(
+    monkeypatch: pytest.MonkeyPatch, keys: KeyPair, error: BaseException, expected: str
+) -> None:
+    def raiser(self: jwt.PyJWKClient, token: str) -> None:
+        raise error
+
+    monkeypatch.setattr(jwt.PyJWKClient, "get_signing_key_from_jwt", raiser)
+    result = run("--verify", "--jwks", JWKS_URL, keys.sign(valid_claims()))
+    assert result.stderr == expected
+    assert_no_leak(result, SENTINEL)
+
+
+def _verification_errors() -> list[tuple[BaseException, str]]:
+    from jwt import exceptions as e
+
+    return [
+        (e.ExpiredSignatureError(SENTINEL), "Signature has expired"),
+        (
+            e.InvalidAudienceError(SENTINEL),
+            "Invalid audience: the token's audience does not match --aud",
+        ),
+        (
+            e.InvalidIssuerError(SENTINEL),
+            "Invalid issuer: the token's issuer does not match --iss",
+        ),
+        (
+            e.ImmatureSignatureError(SENTINEL),
+            "The token is not yet valid (nbf or iat is in the future)",
+        ),
+        (
+            e.InvalidIssuedAtError(SENTINEL),
+            "The token's issued-at (iat) claim is invalid",
+        ),
+        (e.InvalidSignatureError(SENTINEL), "Signature verification failed"),
+        (
+            e.InvalidAlgorithmError(SENTINEL),
+            "The token's algorithm is not allowed for JWKS verification",
+        ),
+        (
+            e.MissingRequiredClaimError(SENTINEL),
+            "The token is missing a required claim",
+        ),
+        (e.DecodeError(SENTINEL), MALFORMED.removeprefix("Error: ").rstrip("\n")),
+        (e.InvalidTokenError(SENTINEL), "Invalid token"),
+        (e.PyJWTError(SENTINEL), "The token could not be decoded or verified"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    _verification_errors(),
+    ids=lambda v: type(v).__name__ if isinstance(v, BaseException) else "",
+)
+def test_verification_errors_are_sanitised(
+    monkeypatch: pytest.MonkeyPatch,
+    keys: KeyPair,
+    jwks: dict[str, Any],
+    error: BaseException,
+    message: str,
+) -> None:
+    def raiser(*args: object, **kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(jwt, "decode", raiser)
+    result = run(
+        "--verify", "--jwks", JWKS_URL, "--aud", "a", keys.sign(valid_claims())
+    )
+    assert result.stderr == f"Error: {message}\n"
+    assert_no_leak(result, SENTINEL)
+
+
+def test_token_with_sentinel_is_not_echoed() -> None:
+    token = f"{SENTINEL}.{SENTINEL}.{SENTINEL}"
+    result = run(token)
+    assert result.stderr == MALFORMED
+    assert_no_leak(result, SENTINEL)
+
+
+# ---- unexpected errors and debug diagnostics --------------------------------
+
+
+def _inject_defect(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(token: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        raise RuntimeError(f"internal defect {SENTINEL}")
+
+    monkeypatch.setattr(jwt_util, "decode_no_verify", broken)
+
+
+def test_unexpected_error_is_sanitised_at_the_boundary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _inject_defect(monkeypatch)
+    result = run(unsigned({"sub": "x"}), env={"JWT_DECODE_DEBUG": ""})
+    assert result.stderr == (
+        "Error: Unexpected internal error (RuntimeError). Set JWT_DECODE_DEBUG=1 "
+        "to show a traceback, which may include sensitive data.\n"
+    )
+    assert_no_leak(result, SENTINEL)
+    assert isinstance(result.exception, SystemExit)
+    assert result.exception.__context__ is None or SENTINEL not in str(
+        result.exception.__context__
+    )
+
+
+@pytest.mark.parametrize("value", ["0", "true", "yes", " 1"])
+def test_debug_requires_exactly_one(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    _inject_defect(monkeypatch)
+    result = run(unsigned({"sub": "x"}), env={"JWT_DECODE_DEBUG": value})
+    assert "Unexpected internal error (RuntimeError)" in result.stderr
+    assert_no_leak(result, SENTINEL)
+
+
+def test_debug_reraises_unexpected_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    _inject_defect(monkeypatch)
+    result = run(unsigned({"sub": "x"}), env={"JWT_DECODE_DEBUG": "1"})
+    assert isinstance(result.exception, RuntimeError)
+    assert SENTINEL in str(result.exception)
+
+
+def test_debug_shows_cause_of_expected_failure() -> None:
+    result = run("not.a.jwt", env={"JWT_DECODE_DEBUG": "1"})
+    assert result.exit_code == 1
+    assert "Traceback" in result.stderr
+    assert "jwt.exceptions.DecodeError" in result.stderr
+    assert result.stderr.endswith(MALFORMED)
+
+
+def test_application_functions_propagate_unexpected_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Defective:
+        def __int__(self) -> int:
+            raise RuntimeError(SENTINEL)
+
+    with pytest.raises(RuntimeError, match=SENTINEL):
+        jwt_util.format_timestamp_fields({"exp": Defective()})
+
+    def broken(*args: object, **kwargs: object) -> None:
+        raise RuntimeError(SENTINEL)
+
+    monkeypatch.setattr(jwt, "decode", broken)
+    with pytest.raises(RuntimeError, match=SENTINEL):
+        jwt_util.decode_no_verify(unsigned({"sub": "x"}))

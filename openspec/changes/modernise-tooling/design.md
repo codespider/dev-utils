@@ -191,7 +191,8 @@ Out-of-range timestamp tests assert the fallback, never which exception type tri
 | JWKS retrieval (`PyJWKClient.get_signing_key_from_jwt`) | `http.client.InvalidURL` | `Invalid --jwks URL` |
 | JWKS retrieval | `json.JSONDecodeError`, `UnicodeDecodeError` | `The JWKS response is not valid JSON` |
 | JWKS retrieval | `OSError` (unwrapped socket/HTTP errors) | `Could not retrieve the JWKS from the --jwks URL (…)` |
-| JWKS retrieval | `ValueError` from key material, if probing shows `cryptography` can raise one | `The JWKS response does not contain a usable key set` |
+| JWKS retrieval | `http.client.HTTPException` other than `InvalidURL` (e.g. truncated response) | `Could not retrieve the JWKS from the --jwks URL (…)` |
+| JWKS retrieval | `ValueError`, `TypeError`, `AttributeError` raised by PyJWT/`cryptography` while loading malformed keys (probed: RSA numbers out of range → `ValueError`; non-string `n` → `TypeError`; `keys` containing strings → `AttributeError`) | `The JWKS response does not contain a usable key set` |
 | Any PyJWT call | `jwt.PyJWTError`, mapped by `_describe_jwt_error` | see below |
 
 `_describe_jwt_error` checks the most specific subclasses first:
@@ -218,6 +219,8 @@ Your review list maps onto this design as follows:
 - `PyJWTError` and `PyJWKClientConnectionError` are mapped by type and never echoed.
 - `OSError`, `UnicodeDecodeError`, `InvalidURL`, `ValueError` and `JSONDecodeError` are each caught only in the phase where they are an expected failure.
 - `ValueError` is never caught globally.
+- The retrieval-phase catch of `ValueError`/`TypeError`/`AttributeError` wraps one library call that parses untrusted data. None of our own code runs inside it, so it cannot mask a defect in this project.
+- A scheme-less `--jwks` such as `user:pw@host/keys` is parsed by urllib as the unsupported scheme `user`, and fails when opened. It is therefore reported as a retrieval failure, still without echoing the URL. Classifying it as an invalid URL would need scheme validation, which is excluded scheme policy.
 
 **CLI boundary** (`cli()` only):
 
