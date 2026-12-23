@@ -18,9 +18,10 @@ from .errors import UsageProblem
 MAX_NAMESPACE_SEGMENTS = 3
 """``<host>/<up to 3 namespace segments>/<name>`` keeps clones within MAX_DEPTH."""
 
+# No "scheme://...@" in this text: the CLI's credential redaction would mask it.
 SUPPORTED = (
-    "https://host/namespace/name[.git], ssh://[user@]host[:port]/namespace/name"
-    "[.git] or [user@]host:namespace/name[.git]"
+    "https://host/namespace/name[.git], ssh://host[:port]/namespace/name[.git] "
+    "or [user@]host:namespace/name[.git]"
 )
 
 _HOST = re.compile(

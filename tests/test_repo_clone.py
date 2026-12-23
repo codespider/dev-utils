@@ -374,3 +374,11 @@ def test_clone_git_allow_list(code_root, remote, run_repo, git_calls):
             assert args.index("--end-of-options") == args.index(URL) - 1
     assert set(subcommands) <= {"version", "rev-parse", "clone"}
     assert "clone" in subcommands
+
+
+def test_unsupported_scheme_message_is_readable(code_root, run_repo):
+    result = run_repo("--root", str(code_root), "clone", "http://example.com/a/b.git")
+    assert result.exit_code == 2
+    assert "'http' scheme is not supported" in result.stderr
+    assert "ssh://host[:port]/namespace/name[.git]" in result.stderr
+    assert "***" not in result.stderr

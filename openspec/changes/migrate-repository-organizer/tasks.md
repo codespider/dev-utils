@@ -64,7 +64,7 @@ Work on `feat/repository-organizer`. Decisions are in `design.md` (D1–D14, "Ap
 
 - Baseline before changes: 157 passed / 2 deselected; repo-wide Ruff 20 findings (19 `src/jwt_util.py`, 1 `src/cli/tasks.py`).
 - After extraction (before organizer code): 157 passed / 2 deselected; `git-branch-cleanup --help` byte-identical; packaging 2/2.
-- Final: `uv run pytest -q` 308 passed / 5 deselected (Phase 1 modules: 157 passed); `uv run pytest -m packaging` 5 passed; scoped Ruff check and format clean; repo-wide Ruff still the same 20 baseline findings; `uv lock --check`, `uv sync --locked`, `uv build`, `git diff --check` all succeed.
+- Final: `uv run pytest -q` 309 passed / 5 deselected (Phase 1 modules: 157 passed); `uv run pytest -m packaging` 5 passed; scoped Ruff check and format clean; repo-wide Ruff still the same 20 baseline findings; `uv lock --check`, `uv sync --locked`, `uv build`, `git diff --check` all succeed.
 - `--no-overwrite-ignore` protects ignored files on Git 2.98 (test passes), so no preflight check was added.
 - `uv tool install .` and `pipx install .` (via `uvx pipx`) verified with temporary tool/bin directories and a temporary `HOME`: all three commands' `--help` exit 0; shell files, the real `uv tool list` and `~/.local/bin` unchanged.
 - `repo ls` against `~/code` listed the 24 existing working trees; no `.git`, `.git/index` or `.git/HEAD` changed. No `repo status`, `repo pull` or clone was run against real repositories.
