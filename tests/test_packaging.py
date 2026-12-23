@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -103,6 +104,8 @@ def test_wheel_metadata(wheel):
     for forbidden in (
         "pytest",
         "ruff",
+        "mypy",
+        "invoke",
         "typer",
         "plumbum",
         "parse",
@@ -110,11 +113,25 @@ def test_wheel_metadata(wheel):
         "rich",
     ):
         assert not any(forbidden in r.lower() for r in requires), requires
+    # Exactly the two runtime dependencies, with no environment markers.
+    names_only = sorted(
+        re.split(r"[<>=!~ ;]", r.removeprefix("Requires-Dist: "), maxsplit=1)[0]
+        for r in requires
+    )
+    assert names_only == ["click", "pyjwt[crypto]"], requires
+    assert not any(";" in r for r in requires), requires
     assert "jwt_util.py" in names
     for package in ("git_branch_cleanup", "git_common", "repo_organizer"):
         assert any(n.startswith(f"{package}/") for n in names), package
     assert not any(n.startswith(("tests/", "cli/", "repo/")) for n in names)
-    legacy = {"setup.py", "Pipfile", "Pipfile.lock", "Makefile", "main.py"}
+    legacy = {
+        "setup.py",
+        "Pipfile",
+        "Pipfile.lock",
+        "Makefile",
+        "main.py",
+        "tasks.py",
+    }
     assert not any(n.rsplit("/", 1)[-1] in legacy for n in names)
 
 

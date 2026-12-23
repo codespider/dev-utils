@@ -38,13 +38,13 @@ Work on `chore/modernise-tooling`. Every commit must leave the default tests gre
 
 ## 3. Retire legacy tasks (commit: `chore: retire legacy Invoke and Poetry development tasks`)
 
-- [ ] 3.1 `git rm src/cli/__init__.py src/cli/tasks.py`. Verify that `src/cli` is gone and that `rg 'cli\.tasks|from cli ' src tests` is empty.
-- [ ] 3.2 `uv remove invoke`. Verify three things:
+- [x] 3.1 `git rm src/cli/__init__.py src/cli/tasks.py`. Verify that `src/cli` is gone and that `rg 'cli\.tasks|from cli ' src tests` is empty.
+- [x] 3.2 `uv remove invoke`. Verify three things:
   - the runtime dependencies are exactly `pyjwt[crypto]>=2.10.1` and `click>=8.1`;
   - the `uv.lock` diff removes only `invoke`;
   - after `uv sync --locked`, `uv pip show invoke` fails.
-- [ ] 3.3 Extend `test_wheel_metadata`: add `invoke` to the forbidden list, assert that `Requires-Dist` is exactly click plus pyjwt[crypto], and add `tasks.py` to the legacy names. Verify with `uv run pytest -m packaging`.
-- [ ] 3.4 Verify that the legacy-reference scan (`poetry|flake8|LINT_CFG|\binvoke\b`, excluding the archive, the lockfile and this change) finds only Click's `invoke_without_command`/`ctx.invoke`. Then commit.
+- [x] 3.3 Extend `test_wheel_metadata`: add `invoke` to the forbidden list, assert that `Requires-Dist` is exactly click plus pyjwt[crypto], and add `tasks.py` to the legacy names. Verify with `uv run pytest -m packaging`.
+- [x] 3.4 Verify that the legacy-reference scan (`poetry|flake8|LINT_CFG|\binvoke\b`, excluding the archive, the lockfile and this change) finds only Click's `invoke_without_command`/`ctx.invoke`. Then commit.
 
 ## 4. Mechanical Ruff fixes (commit: `style: resolve repository-wide Ruff findings`)
 
