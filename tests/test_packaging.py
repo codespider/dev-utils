@@ -174,14 +174,45 @@ def test_installed_commands_run_outside_checkout(venv, repo, tmp_path):
     assert decoded.returncode == 0, decoded.stderr
     assert "=== Header ===" in decoded.stdout and '"sub": "test"' in decoded.stdout
 
-    # The installed package is imported from the venv, not the checkout.
+    # The installed packages are imported from the venv, not the checkout.
     where = _run(
         venv,
         "python",
         "-c",
-        "import git_branch_cleanup, jwt_util; "
-        "print(git_branch_cleanup.__file__); print(jwt_util.__file__)",
+        "import git_branch_cleanup, git_common, jwt_util, repo_organizer; "
+        "[print(m.__file__) for m in "
+        "(git_branch_cleanup, git_common, jwt_util, repo_organizer)]",
         cwd=outside,
     )
+    assert len(where.stdout.splitlines()) == 4, where.stderr
     for line in where.stdout.splitlines():
         assert Path(line).resolve().is_relative_to(venv.resolve()), line
+
+
+def test_installed_repo_command(venv, tmp_path):
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    root = tmp_path / "code root"
+    flat = root / "flat-repo"
+    hierarchical = root / "github.com" / "team" / "deep-repo"
+    for path in (flat, hierarchical):
+        path.mkdir(parents=True)
+        git(path, "init", "-q", "-b", "main")
+        git(path, "commit", "-q", "--allow-empty", "-m", "init")
+
+    help_ = _run(venv, "repo", "--help", cwd=outside)
+    assert help_.returncode == 0
+    for word in ("ls", "status", "clone", "pull", "--root", "--layout"):
+        assert word in help_.stdout
+
+    listing = _run(venv, "repo", "--root", str(root), "ls", cwd=outside)
+    assert listing.returncode == 0, listing.stderr
+    assert listing.stdout == f"{flat}\n{hierarchical}\n"
+
+    status = _run(venv, "repo", "--root", str(root), "status", cwd=outside)
+    assert status.returncode == 0, status.stderr
+    assert "Summary: 2 repositories" in status.stdout
+
+    dry = _run(venv, "repo", "--root", str(root), "pull", "--dry-run", cwd=outside)
+    assert dry.returncode == 0, dry.stderr
+    assert "Dry run:" in dry.stdout

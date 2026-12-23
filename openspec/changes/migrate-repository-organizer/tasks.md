@@ -53,12 +53,22 @@ Work on `feat/repository-organizer`. Decisions are in `design.md` (D1–D14, "Ap
 
 ## 9. Integration, packaging and quality gates
 
-- [ ] 9.1 Extend the isolated-install packaging test with `repo --help`, `repo --root <tmp> ls` (one flat + one hierarchical repo, exact output), `jwt-decode` and `git-branch-cleanup` regression runs, and module-location checks for `git_common` and `repo_organizer`; verify `uv run pytest -m packaging` passes and the default run deselects packaging
-- [ ] 9.2 Verify `uv tool install .` (temporary `UV_TOOL_DIR`, `UV_TOOL_BIN_DIR`, `HOME` with `.zshrc`/`.bashrc`) and `pipx install .` via `uvx pipx` (temporary `PIPX_HOME`, `PIPX_BIN_DIR`, `HOME`): all three `--help` exit 0, shell files byte-identical, and the user's real `~/.local/bin/jwt-decode` and uv tool list unchanged
-- [ ] 9.3 Run gates: `uv lock --check`, `uv sync --locked`, `uv run pytest -q`, `uv run pytest -m packaging`, `uv build --out-dir <tmp>`, scoped `ruff check` and `ruff format --check` on `src/git_common src/repo_organizer src/git_branch_cleanup tests`, repo-wide Ruff a subset of the 1.1 baseline, `git diff --check`; verify all exit 0 and every Phase 1 test still passes
-- [ ] 9.4 Run `repo ls` (filesystem-only) against `~/code` from the dev environment; verify it lists the 24 existing working trees and that no file under `~/code` was modified (mtime check of each `.git/index` and `HEAD`)
-- [ ] 9.5 Run `openspec validate migrate-repository-organizer --strict` and `openspec validate --specs --strict`; verify both report valid
-- [ ] 9.6 Record Linux status honestly: tests are POSIX-only and run on macOS here; Linux was not exercised unless a Linux run is available
+- [x] 9.1 Extend the isolated-install packaging test with `repo --help`, `repo --root <tmp> ls` (one flat + one hierarchical repo, exact output), `jwt-decode` and `git-branch-cleanup` regression runs, and module-location checks for `git_common` and `repo_organizer`; verify `uv run pytest -m packaging` passes and the default run deselects packaging
+- [x] 9.2 Verify `uv tool install .` (temporary `UV_TOOL_DIR`, `UV_TOOL_BIN_DIR`, `HOME` with `.zshrc`/`.bashrc`) and `pipx install .` via `uvx pipx` (temporary `PIPX_HOME`, `PIPX_BIN_DIR`, `HOME`): all three `--help` exit 0, shell files byte-identical, and the user's real `~/.local/bin/jwt-decode` and uv tool list unchanged
+- [x] 9.3 Run gates: `uv lock --check`, `uv sync --locked`, `uv run pytest -q`, `uv run pytest -m packaging`, `uv build --out-dir <tmp>`, scoped `ruff check` and `ruff format --check` on `src/git_common src/repo_organizer src/git_branch_cleanup tests`, repo-wide Ruff a subset of the 1.1 baseline, `git diff --check`; verify all exit 0 and every Phase 1 test still passes
+- [x] 9.4 Run `repo ls` (filesystem-only) against `~/code` from the dev environment; verify it lists the 24 existing working trees and that no file under `~/code` was modified (mtime check of each `.git/index` and `HEAD`)
+- [x] 9.5 Run `openspec validate migrate-repository-organizer --strict` and `openspec validate --specs --strict`; verify both report valid
+- [x] 9.6 Record Linux status honestly: tests are POSIX-only and run on macOS here; Linux was not exercised unless a Linux run is available
+
+## Verification record (2026-12-24, macOS 27.3, Git 2.98.0, Python 3.13.7, uv 0.14.0)
+
+- Baseline before changes: 157 passed / 2 deselected; repo-wide Ruff 20 findings (19 `src/jwt_util.py`, 1 `src/cli/tasks.py`).
+- After extraction (before organizer code): 157 passed / 2 deselected; `git-branch-cleanup --help` byte-identical; packaging 2/2.
+- Final: `uv run pytest -q` 308 passed / 5 deselected (Phase 1 modules: 157 passed); `uv run pytest -m packaging` 5 passed; scoped Ruff check and format clean; repo-wide Ruff still the same 20 baseline findings; `uv lock --check`, `uv sync --locked`, `uv build`, `git diff --check` all succeed.
+- `--no-overwrite-ignore` protects ignored files on Git 2.98 (test passes), so no preflight check was added.
+- `uv tool install .` and `pipx install .` (via `uvx pipx`) verified with temporary tool/bin directories and a temporary `HOME`: all three commands' `--help` exit 0; shell files, the real `uv tool list` and `~/.local/bin` unchanged.
+- `repo ls` against `~/code` listed the 24 existing working trees; no `.git`, `.git/index` or `.git/HEAD` changed. No `repo status`, `repo pull` or clone was run against real repositories.
+- Linux: not exercised. The tests use only POSIX features (symlinks, `chmod 000`, bash/zsh) and were run on macOS only; run `uv run pytest -q` on Linux before relying on it there.
 
 ## Workflow follow-up
 
