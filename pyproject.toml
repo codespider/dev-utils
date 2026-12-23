@@ -17,6 +17,7 @@ git-branch-cleanup = "git_branch_cleanup.cli:main"
 
 [dependency-groups]
 dev = [
+    "mypy>=2.5,<2.6",
     "pytest>=8",
     "ruff>=0.17,<0.18",
 ]
@@ -40,6 +41,25 @@ target-version = "py313"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "BLE"]
+
+[tool.mypy]
+python_version = "3.13"
+warn_unused_configs = true
+warn_return_any = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+check_untyped_defs = true
+show_error_codes = true
+pretty = true
+
+# Application code must be fully annotated. Tests may leave test functions and
+# pytest fixtures unannotated (pytest injects their arguments), but their
+# bodies are still checked through check_untyped_defs.
+[[tool.mypy.overrides]]
+module = ["jwt_util", "git_branch_cleanup.*", "git_common.*", "repo_organizer.*"]
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

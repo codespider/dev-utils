@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -202,7 +203,7 @@ def make_repo(tmp_path):
 
 
 @pytest.fixture
-def repo(make_repo) -> Repo:
+def repo(make_repo: Callable[..., Repo]) -> Repo:
     return make_repo()
 
 

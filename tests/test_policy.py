@@ -36,7 +36,7 @@ def branch(name="feature/x", **kw) -> BranchInfo:
 
 
 def state(*branches: BranchInfo, **kw) -> RepoState:
-    defaults = dict(
+    default = RepoState(
         repo=Repo(Path("/r"), Path("/r/.git")),
         head_ref="refs/heads/main",
         head_oid="b" * 40,
@@ -53,8 +53,7 @@ def state(*branches: BranchInfo, **kw) -> RepoState:
         blockers=(),
         refreshed=True,
     )
-    defaults.update(kw)
-    return RepoState(**defaults)
+    return replace(default, **kw)
 
 
 def reason(b: BranchInfo, **kw) -> Reason:
@@ -231,4 +230,5 @@ def test_refresh_config_problem(specs, mirror, problem):
     if problem is None:
         assert result is None
     else:
+        assert result is not None
         assert problem in result

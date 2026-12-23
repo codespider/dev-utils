@@ -50,7 +50,8 @@ def run(
 
 
 def unsigned(payload: dict[str, Any], headers: dict[str, Any] | None = None) -> str:
-    return jwt.encode(payload, None, algorithm="none", headers=headers)
+    # PyJWT's "none" algorithm treats an empty key as no key.
+    return jwt.encode(payload, "", algorithm="none", headers=headers)
 
 
 def payload_of(stdout: str) -> dict[str, Any]:

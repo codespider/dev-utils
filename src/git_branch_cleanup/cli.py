@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -130,7 +131,15 @@ class Outcome:
         return "\n".join(lines)
 
 
-def _collect(repo, remotes, remote, base, protect, refreshed, remote_head):
+def _collect(
+    repo: core.Repo,
+    remotes: tuple[str, ...],
+    remote: str | None,
+    base: str | None,
+    protect: tuple[str, ...],
+    refreshed: bool,
+    remote_head: core.RemoteHead | None,
+) -> core.RepoState:
     return core.collect_state(
         repo,
         remotes=remotes,
@@ -143,7 +152,10 @@ def _collect(repo, remotes, remote, base, protect, refreshed, remote_head):
 
 
 def _delete(
-    confirmed: core.RepoState, names: list[str], collect, outcome: Outcome
+    confirmed: core.RepoState,
+    names: list[str],
+    collect: Callable[[], core.RepoState],
+    outcome: Outcome,
 ) -> None:
     for name in names:
         oid = confirmed.branch(name).oid  # type: ignore[union-attr]

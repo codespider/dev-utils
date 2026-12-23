@@ -17,7 +17,7 @@ from git_common import git as gitmod
 from repo_organizer import state as state_mod
 
 
-def table(output: str) -> dict[str, tuple[str, str, str]]:
+def table(output: str) -> dict[str, tuple[str, ...]]:
     """Parse the status table by the header's column offsets."""
     lines = output.splitlines()
     header = lines[0]

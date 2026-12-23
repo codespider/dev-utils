@@ -77,16 +77,16 @@ Work on `chore/modernise-tooling`. Every commit must leave the default tests gre
 
 ## 6. Static type checking (commit: `chore: enforce static type checking across source and tests`)
 
-- [ ] 6.1 Run `uv add --dev "mypy>=2.5,<2.6"` and add the `[tool.mypy]` config and override from design.md §8. Verify the following:
+- [x] 6.1 Run `uv add --dev "mypy>=2.5,<2.6"` and add the `[tool.mypy]` config and override from design.md §8. Verify the following:
   - the `uv.lock` diff only adds packages;
   - `uv lock --check` passes;
   - `uv run mypy src tests` reports the known src/test findings (minus `jwt_util.py` findings already fixed in group 4) and nothing unexpected.
-- [ ] 6.2 Fix `src`:
+- [x] 6.2 Fix `src`:
   - in `pull.py`, add a `_skip() -> NoReturn` helper and use explicit `None` guards with unchanged order and messages;
   - annotate the two `cli.py` files (with a ParamSpec for `guarded`) and `discovery.py`.
 
   Verify that `uv run pytest -q tests/test_repo_pull.py tests/test_repo_cli.py tests/test_apply.py` passes unchanged.
-- [ ] 6.3 Fix the 23 test findings as in design.md §8: `dataclasses.replace` in `test_policy.py`, a `uv` fixture, typed recorder functions, fixture parameter annotations and the corrected return type. Verify all of the following:
+- [x] 6.3 Fix the 23 test findings as in design.md §8: `dataclasses.replace` in `test_policy.py`, a `uv` fixture, typed recorder functions, fixture parameter annotations and the corrected return type. Verify all of the following:
   - `uv run mypy src tests` exits 0;
   - `rg 'type: ignore' src tests` shows only error-coded ignores;
   - there is no new `cast(`;

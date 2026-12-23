@@ -69,8 +69,13 @@ def test_non_interactive_piped_yes_refuses(repo):
 
 def test_nothing_to_delete_does_not_prompt(run_cli, repo, monkeypatch):
     repo.unmerged_gone("feature/payment")
-    prompts = []
-    monkeypatch.setattr(cli_module, "_confirm", lambda p: prompts.append(p) or True)
+    prompts: list[str] = []
+
+    def confirm(prompt: str) -> bool:
+        prompts.append(prompt)
+        return True
+
+    monkeypatch.setattr(cli_module, "_confirm", confirm)
     result = run_cli(repo.path, "--apply", interactive=True)
     assert result.exit_code == 0
     assert "Nothing to delete." in result.output
@@ -83,8 +88,13 @@ def test_failed_fetch_prevents_prompt_and_deletion(
     repo.merged_gone("feature/login")
     repo.git("update-ref", "-d", "refs/remotes/origin/feature/login")
     repo.git("remote", "set-url", "origin", str(tmp_path / "missing.git"))
-    prompts = []
-    monkeypatch.setattr(cli_module, "_confirm", lambda p: prompts.append(p) or True)
+    prompts: list[str] = []
+
+    def confirm(prompt: str) -> bool:
+        prompts.append(prompt)
+        return True
+
+    monkeypatch.setattr(cli_module, "_confirm", confirm)
     result = run_cli(repo.path, "--apply", interactive=True)
     assert result.exit_code == 1
     assert prompts == []

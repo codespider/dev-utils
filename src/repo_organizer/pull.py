@@ -12,6 +12,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NoReturn
 
 from git_common.git import NETWORK_TIMEOUT, GitFailure, redact, run_git
 
@@ -52,34 +53,39 @@ class Plan:
         return f"refs/remotes/{self.remote}/{self.default}"
 
 
+def _skip(reason: str) -> NoReturn:
+    raise Skip(reason)
+
+
 def _require(cond: bool, reason: str) -> None:
     if not cond:
-        raise Skip(reason)
+        _skip(reason)
 
 
 def plan_update(st: RepoState) -> Plan:
     """Decide local eligibility; raise :class:`Skip` with a reason otherwise."""
     _require(st.operation is None, f"{st.operation} in progress")
-    _require(st.branch is not None, "detached HEAD")
-    _require(st.oid is not None, "no commits yet")
+    if st.branch is None:
+        _skip("detached HEAD")
+    if st.oid is None:
+        _skip("no commits yet")
     _require(not st.dirty, "dirty working tree (uncommitted changes)")
     _require(not st.untracked, "untracked files present")
     branch = st.branch
     remote = st.branch_remote
-    _require(bool(remote and st.branch_merge), f"no upstream configured for '{branch}'")
+    if not (remote and st.branch_merge):
+        _skip(f"no upstream configured for '{branch}'")
     _require(remote != ".", f"'{branch}' tracks a local branch, not a remote")
     _require(not st.remote_mirror, f"remote '{remote}' is configured as a mirror")
     prefix = f"refs/remotes/{remote}/"
     merge = st.branch_merge
-    _require(
-        st.upstream_ref is not None and st.upstream_ref.startswith(prefix),
-        f"fetch refspec of remote '{remote}' does not map {merge} to {prefix}*",
-    )
-    _require(
-        st.remote_head is not None,
-        f"default branch of remote '{remote}' unknown "
-        f"(run: git remote set-head {remote} --auto)",
-    )
+    if st.upstream_ref is None or not st.upstream_ref.startswith(prefix):
+        _skip(f"fetch refspec of remote '{remote}' does not map {merge} to {prefix}*")
+    if st.remote_head is None:
+        _skip(
+            f"default branch of remote '{remote}' unknown "
+            f"(run: git remote set-head {remote} --auto)"
+        )
     _require(
         st.remote_head.startswith(prefix),
         f"refs/remotes/{remote}/HEAD points outside {prefix}*",

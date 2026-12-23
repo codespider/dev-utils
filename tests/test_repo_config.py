@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import os
 
-from organizer_support import init_repo
+from organizer_support import RepoResult, init_repo
 
 
-def _paths(result) -> list[str]:
+def _paths(result: RepoResult) -> list[str]:
     return result.stdout.splitlines()
 
 

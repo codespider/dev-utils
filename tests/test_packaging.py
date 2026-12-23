@@ -21,7 +21,13 @@ from conftest import CHECKOUT, git
 
 pytestmark = pytest.mark.packaging
 
-UV = shutil.which("uv")
+
+@pytest.fixture(scope="module")
+def uv() -> str:
+    path = shutil.which("uv")
+    if path is None:
+        pytest.skip("uv is not installed")
+    return path
 
 
 def _unsigned_token() -> str:
@@ -33,9 +39,7 @@ def _unsigned_token() -> str:
 
 
 @pytest.fixture(scope="module")
-def wheel(tmp_path_factory) -> Path:
-    if UV is None:
-        pytest.skip("uv is not installed")
+def wheel(uv: str, tmp_path_factory: pytest.TempPathFactory) -> Path:
     out = tmp_path_factory.mktemp("dist")
     # Build from a copy so the checkout's build/ and egg-info are not touched.
     src = tmp_path_factory.mktemp("src") / "dev-utils"
@@ -47,7 +51,7 @@ def wheel(tmp_path_factory) -> Path:
         ),
     )
     subprocess.run(
-        [UV, "build", "--out-dir", str(out), str(src)],
+        [uv, "build", "--out-dir", str(out), str(src)],
         check=True,
         capture_output=True,
     )
@@ -57,7 +61,7 @@ def wheel(tmp_path_factory) -> Path:
 
 
 @pytest.fixture(scope="module")
-def sdist(wheel) -> Path:
+def sdist(wheel: Path) -> Path:
     sdists = list(wheel.parent.glob("dev_utils-*.tar.gz"))
     assert len(sdists) == 1
     return sdists[0]
@@ -83,7 +87,9 @@ def test_sdist_licence(sdist):
         names = tf.getnames()
         top = names[0].split("/")[0]
         assert f"{top}/LICENSE" in names
-        pkg_info = tf.extractfile(f"{top}/PKG-INFO").read().decode()
+        member = tf.extractfile(f"{top}/PKG-INFO")
+        assert member is not None, "PKG-INFO is not a regular file"
+        pkg_info = member.read().decode()
     assert "License-Expression: MIT" in pkg_info.splitlines()
 
 
@@ -136,12 +142,12 @@ def test_wheel_metadata(wheel):
 
 
 @pytest.fixture(scope="module")
-def venv(wheel, tmp_path_factory) -> Path:
+def venv(uv: str, wheel: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     env_dir = tmp_path_factory.mktemp("venv") / "env"
-    subprocess.run([UV, "venv", "-q", str(env_dir)], check=True)
+    subprocess.run([uv, "venv", "-q", str(env_dir)], check=True)
     subprocess.run(
         [
-            UV,
+            uv,
             "pip",
             "install",
             "-q",
