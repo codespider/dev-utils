@@ -1,0 +1,143 @@
+"""Wheel build and isolated installation (run explicitly: pytest -m packaging).
+
+These tests need ``uv`` and access to the dependency index or a warm uv cache,
+so they are excluded from the default test run.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import shutil
+import subprocess
+import zipfile
+from pathlib import Path
+
+import pytest
+from conftest import CHECKOUT, git
+
+pytestmark = pytest.mark.packaging
+
+UV = shutil.which("uv")
+
+
+def _unsigned_token() -> str:
+    def b64(obj) -> str:
+        raw = json.dumps(obj).encode()
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+    return f"{b64({'alg': 'none', 'typ': 'JWT'})}.{b64({'sub': 'test', 'iat': 0})}."
+
+
+@pytest.fixture(scope="module")
+def wheel(tmp_path_factory) -> Path:
+    if UV is None:
+        pytest.skip("uv is not installed")
+    out = tmp_path_factory.mktemp("dist")
+    # Build from a copy so the checkout's build/ and egg-info are not touched.
+    src = tmp_path_factory.mktemp("src") / "dev-utils"
+    shutil.copytree(
+        CHECKOUT,
+        src,
+        ignore=shutil.ignore_patterns(
+            ".git", ".venv", ".idea", "dist", "build", "*.egg-info"
+        ),
+    )
+    subprocess.run(
+        [UV, "build", "--wheel", "--out-dir", str(out), str(src)],
+        check=True,
+        capture_output=True,
+    )
+    wheels = list(out.glob("dev_utils-*.whl"))
+    assert len(wheels) == 1
+    return wheels[0]
+
+
+def test_wheel_metadata(wheel):
+    with zipfile.ZipFile(wheel) as zf:
+        names = zf.namelist()
+        ep = next(n for n in names if n.endswith("entry_points.txt"))
+        entry_points = zf.read(ep).decode()
+        meta = zf.read(next(n for n in names if n.endswith("METADATA"))).decode()
+    scripts = [
+        line.split("=")[0].strip()
+        for line in entry_points.split("[console_scripts]")[1].splitlines()
+        if "=" in line
+    ]
+    assert sorted(scripts) == ["git-branch-cleanup", "jwt-decode"]
+    assert "git-clean " not in entry_points
+    requires = [ln for ln in meta.splitlines() if ln.startswith("Requires-Dist:")]
+    for forbidden in ("pytest", "ruff", "typer", "plumbum"):
+        assert not any(forbidden in r for r in requires), requires
+    assert any(n.startswith("git_branch_cleanup/") for n in names)
+    assert not any(n.startswith(("tests/", "cli/")) for n in names)
+
+
+@pytest.fixture(scope="module")
+def venv(wheel, tmp_path_factory) -> Path:
+    env_dir = tmp_path_factory.mktemp("venv") / "env"
+    subprocess.run([UV, "venv", "-q", str(env_dir)], check=True)
+    subprocess.run(
+        [
+            UV,
+            "pip",
+            "install",
+            "-q",
+            "--python",
+            str(env_dir / "bin" / "python"),
+            str(wheel),
+        ],
+        check=True,
+    )
+    return env_dir
+
+
+def _run(venv: Path, cmd: str, *args: str, cwd: Path, stdin: str | None = None):
+    env = {
+        k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "VIRTUAL_ENV")
+    }
+    env["PATH"] = f"{venv / 'bin'}{os.pathsep}{env.get('PATH', '')}"
+    return subprocess.run(
+        [str(venv / "bin" / cmd), *args],
+        cwd=cwd,
+        env=env,
+        input=stdin,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_installed_commands_run_outside_checkout(venv, repo, tmp_path):
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    assert not outside.resolve().is_relative_to(CHECKOUT)
+
+    help_ = _run(venv, "git-branch-cleanup", "--help", cwd=outside)
+    assert help_.returncode == 0 and "read-only preview" in help_.stdout
+
+    repo.merged_gone("feature/login")
+    git(repo.path, "update-ref", "-d", "refs/remotes/origin/feature/login")
+    preview = _run(venv, "git-branch-cleanup", cwd=repo.path)
+    assert preview.returncode == 0, preview.stderr
+    assert "feature/login" in preview.stdout
+    assert "Summary:" in preview.stdout
+
+    jwt_help = _run(venv, "jwt-decode", "--help", cwd=outside)
+    assert jwt_help.returncode == 0
+    decoded = _run(venv, "jwt-decode", _unsigned_token(), cwd=outside)
+    assert decoded.returncode == 0, decoded.stderr
+    assert "=== Header ===" in decoded.stdout and '"sub": "test"' in decoded.stdout
+
+    # The installed package is imported from the venv, not the checkout.
+    where = _run(
+        venv,
+        "python",
+        "-c",
+        "import git_branch_cleanup, jwt_util; "
+        "print(git_branch_cleanup.__file__); print(jwt_util.__file__)",
+        cwd=outside,
+    )
+    for line in where.stdout.splitlines():
+        assert Path(line).resolve().is_relative_to(venv.resolve()), line
