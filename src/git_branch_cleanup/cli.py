@@ -8,8 +8,9 @@ from pathlib import Path
 
 import click
 
+from git_common.git import GitFailure, check_version, redact
+
 from . import core
-from .git import GitFailure, check_version, redact
 
 HELP = """Find and safely delete obsolete local Git branches.
 

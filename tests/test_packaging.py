@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import subprocess
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -45,13 +46,44 @@ def wheel(tmp_path_factory) -> Path:
         ),
     )
     subprocess.run(
-        [UV, "build", "--wheel", "--out-dir", str(out), str(src)],
+        [UV, "build", "--out-dir", str(out), str(src)],
         check=True,
         capture_output=True,
     )
     wheels = list(out.glob("dev_utils-*.whl"))
     assert len(wheels) == 1
     return wheels[0]
+
+
+@pytest.fixture(scope="module")
+def sdist(wheel) -> Path:
+    sdists = list(wheel.parent.glob("dev_utils-*.tar.gz"))
+    assert len(sdists) == 1
+    return sdists[0]
+
+
+def test_wheel_licence_metadata(wheel):
+    licence_text = (CHECKOUT / "LICENSE").read_text()
+    with zipfile.ZipFile(wheel) as zf:
+        names = zf.namelist()
+        meta = zf.read(next(n for n in names if n.endswith("METADATA"))).decode()
+        lic = [n for n in names if n.endswith(".dist-info/licenses/LICENSE")]
+        assert len(lic) == 1, names
+        assert zf.read(lic[0]).decode() == licence_text
+    lines = meta.splitlines()
+    assert "License-Expression: MIT" in lines
+    assert "License-File: LICENSE" in lines
+    assert not any(ln.startswith("Classifier: License ::") for ln in lines)
+    assert "MIT License" in licence_text
+
+
+def test_sdist_licence(sdist):
+    with tarfile.open(sdist) as tf:
+        names = tf.getnames()
+        top = names[0].split("/")[0]
+        assert f"{top}/LICENSE" in names
+        pkg_info = tf.extractfile(f"{top}/PKG-INFO").read().decode()
+    assert "License-Expression: MIT" in pkg_info.splitlines()
 
 
 def test_wheel_metadata(wheel):
@@ -65,13 +97,25 @@ def test_wheel_metadata(wheel):
         for line in entry_points.split("[console_scripts]")[1].splitlines()
         if "=" in line
     ]
-    assert sorted(scripts) == ["git-branch-cleanup", "jwt-decode"]
-    assert "git-clean " not in entry_points
+    assert sorted(scripts) == ["git-branch-cleanup", "jwt-decode", "repo"]
+    assert "git-clean " not in entry_points and "repo1" not in entry_points
     requires = [ln for ln in meta.splitlines() if ln.startswith("Requires-Dist:")]
-    for forbidden in ("pytest", "ruff", "typer", "plumbum"):
-        assert not any(forbidden in r for r in requires), requires
-    assert any(n.startswith("git_branch_cleanup/") for n in names)
-    assert not any(n.startswith(("tests/", "cli/")) for n in names)
+    for forbidden in (
+        "pytest",
+        "ruff",
+        "typer",
+        "plumbum",
+        "parse",
+        "gitpython",
+        "rich",
+    ):
+        assert not any(forbidden in r.lower() for r in requires), requires
+    assert "jwt_util.py" in names
+    for package in ("git_branch_cleanup", "git_common", "repo_organizer"):
+        assert any(n.startswith(f"{package}/") for n in names), package
+    assert not any(n.startswith(("tests/", "cli/", "repo/")) for n in names)
+    legacy = {"setup.py", "Pipfile", "Pipfile.lock", "Makefile", "main.py"}
+    assert not any(n.rsplit("/", 1)[-1] in legacy for n in names)
 
 
 @pytest.fixture(scope="module")
@@ -130,14 +174,45 @@ def test_installed_commands_run_outside_checkout(venv, repo, tmp_path):
     assert decoded.returncode == 0, decoded.stderr
     assert "=== Header ===" in decoded.stdout and '"sub": "test"' in decoded.stdout
 
-    # The installed package is imported from the venv, not the checkout.
+    # The installed packages are imported from the venv, not the checkout.
     where = _run(
         venv,
         "python",
         "-c",
-        "import git_branch_cleanup, jwt_util; "
-        "print(git_branch_cleanup.__file__); print(jwt_util.__file__)",
+        "import git_branch_cleanup, git_common, jwt_util, repo_organizer; "
+        "[print(m.__file__) for m in "
+        "(git_branch_cleanup, git_common, jwt_util, repo_organizer)]",
         cwd=outside,
     )
+    assert len(where.stdout.splitlines()) == 4, where.stderr
     for line in where.stdout.splitlines():
         assert Path(line).resolve().is_relative_to(venv.resolve()), line
+
+
+def test_installed_repo_command(venv, tmp_path):
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    root = tmp_path / "code root"
+    flat = root / "flat-repo"
+    hierarchical = root / "github.com" / "team" / "deep-repo"
+    for path in (flat, hierarchical):
+        path.mkdir(parents=True)
+        git(path, "init", "-q", "-b", "main")
+        git(path, "commit", "-q", "--allow-empty", "-m", "init")
+
+    help_ = _run(venv, "repo", "--help", cwd=outside)
+    assert help_.returncode == 0
+    for word in ("ls", "status", "clone", "pull", "--root", "--layout"):
+        assert word in help_.stdout
+
+    listing = _run(venv, "repo", "--root", str(root), "ls", cwd=outside)
+    assert listing.returncode == 0, listing.stderr
+    assert listing.stdout == f"{flat}\n{hierarchical}\n"
+
+    status = _run(venv, "repo", "--root", str(root), "status", cwd=outside)
+    assert status.returncode == 0, status.stderr
+    assert "Summary: 2 repositories" in status.stdout
+
+    dry = _run(venv, "repo", "--root", str(root), "pull", "--dry-run", cwd=outside)
+    assert dry.returncode == 0, dry.stderr
+    assert "Dry run:" in dry.stdout

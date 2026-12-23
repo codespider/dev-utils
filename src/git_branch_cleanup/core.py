@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .git import NETWORK_TIMEOUT, GitError, GitResult, run_git
+from git_common.git import NETWORK_TIMEOUT, GitError, GitResult, run_git
 
 BUILTIN_PROTECTED = ("main", "master", "develop", "development")
 HEADS = "refs/heads/"

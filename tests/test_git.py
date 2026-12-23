@@ -2,8 +2,8 @@ import subprocess
 
 import pytest
 
-from git_branch_cleanup import git as gitmod
-from git_branch_cleanup.git import (
+from git_common import git as gitmod
+from git_common.git import (
     GitError,
     GitFailure,
     GitNotFound,

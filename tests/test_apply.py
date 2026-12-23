@@ -8,8 +8,8 @@ from helpers import rows, summary
 
 from git_branch_cleanup import cli as cli_module
 from git_branch_cleanup import core
-from git_branch_cleanup import git as gitmod
-from git_branch_cleanup.git import GitResult
+from git_common import git as gitmod
+from git_common.git import GitResult
 
 # ---- confirmation (task 8.1) ----------------------------------------------------
 

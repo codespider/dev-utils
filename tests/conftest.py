@@ -18,6 +18,8 @@ from click.testing import CliRunner
 from git_branch_cleanup import cli as cli_module
 
 CHECKOUT = Path(__file__).resolve().parents[1]
+
+pytest_plugins = ["organizer_support"]
 _TEMP_ROOT: Path | None = None
 
 
