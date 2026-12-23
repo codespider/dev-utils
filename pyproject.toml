@@ -13,6 +13,7 @@ dependencies = [
 
 [project.scripts]
 jwt-decode = "jwt_util:cli"
+repo = "repo_organizer.cli:main"
 git-branch-cleanup = "git_branch_cleanup.cli:main"
 
 [dependency-groups]
@@ -30,7 +31,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 py-modules = ["jwt_util"]
-packages = ["git_branch_cleanup", "git_common"]
+packages = ["git_branch_cleanup", "git_common", "repo_organizer"]
 
 [tool.setuptools.package-dir]
 "" = "src"

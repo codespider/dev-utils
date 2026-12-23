@@ -350,7 +350,7 @@ On success, `repo clone` SHALL print only the absolute destination path on stdou
 - **THEN** stdout has a header with `Repository`, `Branch`, `State`, `Tracking`, rows for both, a summary counting 2 repositories, and no colour escape sequences
 
 ### Requirement: Status working-tree state
-The State column SHALL show the first applicable of: the in-progress operation (`merging`, `rebasing`, `cherry-picking`, `reverting`, `bisecting`), `conflicted`, `modified` (staged or unstaged changes to tracked files), `untracked` (only untracked files), or `clean`. Detection SHALL ignore user settings that hide untracked files.
+The State column SHALL show the first applicable of: the in-progress operation (`rebasing`, `applying` for `git am`, `merging`, `cherry-picking`, `reverting`, `bisecting`), `conflicted`, `modified` (staged or unstaged changes to tracked files), `untracked` (only untracked files), or `clean`. Detection SHALL ignore user settings that hide untracked files.
 
 #### Scenario: Staged, unstaged and untracked changes
 - **GIVEN** three repositories with respectively a staged change, an unstaged change, and only an untracked file, and `status.showUntrackedFiles=no` in the user's configuration

@@ -97,13 +97,25 @@ def test_wheel_metadata(wheel):
         for line in entry_points.split("[console_scripts]")[1].splitlines()
         if "=" in line
     ]
-    assert sorted(scripts) == ["git-branch-cleanup", "jwt-decode"]
-    assert "git-clean " not in entry_points
+    assert sorted(scripts) == ["git-branch-cleanup", "jwt-decode", "repo"]
+    assert "git-clean " not in entry_points and "repo1" not in entry_points
     requires = [ln for ln in meta.splitlines() if ln.startswith("Requires-Dist:")]
-    for forbidden in ("pytest", "ruff", "typer", "plumbum"):
-        assert not any(forbidden in r for r in requires), requires
-    assert any(n.startswith("git_branch_cleanup/") for n in names)
-    assert not any(n.startswith(("tests/", "cli/")) for n in names)
+    for forbidden in (
+        "pytest",
+        "ruff",
+        "typer",
+        "plumbum",
+        "parse",
+        "gitpython",
+        "rich",
+    ):
+        assert not any(forbidden in r.lower() for r in requires), requires
+    assert "jwt_util.py" in names
+    for package in ("git_branch_cleanup", "git_common", "repo_organizer"):
+        assert any(n.startswith(f"{package}/") for n in names), package
+    assert not any(n.startswith(("tests/", "cli/", "repo/")) for n in names)
+    legacy = {"setup.py", "Pipfile", "Pipfile.lock", "Makefile", "main.py"}
+    assert not any(n.rsplit("/", 1)[-1] in legacy for n in names)
 
 
 @pytest.fixture(scope="module")
