@@ -4,9 +4,9 @@ Work on `feat/repository-organizer`. Decisions are in `design.md` (D1–D14, "Ap
 
 ## 1. Shared Git infrastructure (refactor, no behaviour change)
 
-- [ ] 1.1 Record the baseline: `uv run pytest -q` passed/deselected counts and `uv run ruff check .` findings per file; verify they match the expected 157 passed / 2 deselected and 20 findings confined to `src/jwt_util.py` and `src/cli/tasks.py`
-- [ ] 1.2 `git mv src/git_branch_cleanup/git.py src/git_common/git.py` with no content change, add `src/git_common/__init__.py`, update imports in `git_branch_cleanup/cli.py`, `git_branch_cleanup/core.py`, `tests/test_git.py`, `tests/test_apply.py`, and add `git_common` to `[tool.setuptools].packages`; verify `git diff -M --stat` shows a 100% rename, `rg -n "git_branch_cleanup\.git|from \.git import" src tests` returns nothing, and the only test-file changes are import lines
-- [ ] 1.3 Run the complete Phase 1 regression suite immediately after the move and before any organizer code exists; verify `uv run pytest -q` reproduces the 1.1 counts exactly (including the apply Git-subcommand allow-list test), `uv run git-branch-cleanup --help` output is byte-identical to before, and `uv run pytest -m packaging` passes
+- [x] 1.1 Record the baseline: `uv run pytest -q` passed/deselected counts and `uv run ruff check .` findings per file; verify they match the expected 157 passed / 2 deselected and 20 findings confined to `src/jwt_util.py` and `src/cli/tasks.py`
+- [x] 1.2 `git mv src/git_branch_cleanup/git.py src/git_common/git.py` with no content change, add `src/git_common/__init__.py`, update imports in `git_branch_cleanup/cli.py`, `git_branch_cleanup/core.py`, `tests/test_git.py`, `tests/test_apply.py`, and add `git_common` to `[tool.setuptools].packages`; verify `git diff -M --stat` shows a 100% rename, `rg -n "git_branch_cleanup\.git|from \.git import" src tests` returns nothing, and the only test-file changes are import lines
+- [x] 1.3 Run the complete Phase 1 regression suite immediately after the move and before any organizer code exists; verify `uv run pytest -q` reproduces the 1.1 counts exactly (including the apply Git-subcommand allow-list test), `uv run git-branch-cleanup --help` output is byte-identical to before, and `uv run pytest -m packaging` passes
 
 ## 2. Licence metadata and organizer skeleton
 
