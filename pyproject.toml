@@ -1,15 +1,29 @@
 [project]
 name = "dev-utils"
 version = "0.1.0"
-description = ""
+description = "Command-line utilities for Git repository management, safe branch cleanup and JWT inspection and verification."
+readme = "README.md"
 authors = [{ name = "karthik", email = "karthikkannan@gmail.com" }]
 requires-python = ">=3.13"
 license = "MIT"
+keywords = ["git", "cli", "jwt", "jwks", "branch-cleanup", "repository"]
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Version Control :: Git",
+    "Topic :: Utilities",
+]
 dependencies = [
-    "invoke>=1.7.1",
     "pyjwt[crypto]>=2.10.1",
     "click>=8.1",
 ]
+
+[project.urls]
+Repository = "https://github.com/codespider/dev-utils"
+Issues = "https://github.com/codespider/dev-utils/issues"
 
 [project.scripts]
 jwt-decode = "jwt_util:cli"
@@ -18,6 +32,7 @@ git-branch-cleanup = "git_branch_cleanup.cli:main"
 
 [dependency-groups]
 dev = [
+    "mypy>=2.5,<2.6",
     "pytest>=8",
     "ruff>=0.17,<0.18",
 ]
@@ -42,9 +57,28 @@ target-version = "py313"
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "BLE"]
 
+[tool.mypy]
+python_version = "3.13"
+warn_unused_configs = true
+warn_return_any = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+check_untyped_defs = true
+show_error_codes = true
+pretty = true
+
+# Application code must be fully annotated. Tests may leave test functions and
+# pytest fixtures unannotated (pytest injects their arguments), but their
+# bodies are still checked through check_untyped_defs.
+[[tool.mypy.overrides]]
+module = ["jwt_util", "git_branch_cleanup.*", "git_common.*", "repo_organizer.*"]
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-m 'not packaging'"
+addopts = "-m 'not packaging' --strict-markers --strict-config"
 markers = [
     "packaging: builds and installs the wheel in an isolated environment (run with -m packaging)",
 ]

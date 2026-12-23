@@ -163,7 +163,12 @@ def discover(root: Path, layout: str = "auto") -> Discovery:
     return result
 
 
-def _record(found, real: str, via_symlink: bool, parts: tuple[str, ...]) -> None:
+def _record(
+    found: dict[str, tuple[bool, tuple[str, ...]]],
+    real: str,
+    via_symlink: bool,
+    parts: tuple[str, ...],
+) -> None:
     current = found.get(real)
     candidate = (via_symlink, parts)
     if current is None or (via_symlink, sort_key(parts)) < (

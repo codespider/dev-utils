@@ -1,37 +1,120 @@
-from datetime import datetime, timezone
+import http.client
 import json
+import os
 import sys
-from typing import List, Optional, Tuple
+import traceback
+import urllib.request
+from datetime import UTC, datetime
+from typing import Any, TextIO
 
 import click
 import jwt
 from jwt import PyJWKClient
+from jwt import exceptions as jwt_errors
 
 # Keys that we will render in a more human-friendly way
 TIME_KEYS = ("iat", "exp", "nbf", "auth_time")
 
+#: Set to "1" to show tracebacks (which may contain sensitive data).
+DEBUG_ENV = "JWT_DECODE_DEBUG"
 
-def format_timestamp_fields(payload: dict) -> dict:
+# Fixed user-facing messages. Error output never includes text taken from
+# third-party exceptions, which can contain URLs, credentials, key material,
+# response content or parts of the token.
+MSG_INPUT_ENCODING = "Token input is not valid UTF-8 text"
+MSG_INPUT_UNREADABLE = "Could not read the token input"
+MSG_MALFORMED = (
+    "Malformed token: expected three base64url-encoded segments "
+    "with a JSON header and payload"
+)
+MSG_JWKS_URL = "Invalid --jwks URL"
+MSG_JWKS_UNREACHABLE = (
+    "Could not retrieve the JWKS from the --jwks URL "
+    "(connection failed, timed out or returned an HTTP error)"
+)
+MSG_JWKS_NOT_JSON = "The JWKS response is not valid JSON"
+MSG_JWKS_KEY_SET = "The JWKS response does not contain a usable key set"
+MSG_JWKS_NO_KEY = (
+    "The JWKS does not provide a signing key matching the token's key ID (kid)"
+)
+MSG_UNEXPECTED = (
+    "Unexpected internal error ({}). Set " + DEBUG_ENV + "=1 to show a "
+    "traceback, which may include sensitive data."
+)
+
+# Registered claim names that may be named in an error message.
+_REPORTABLE_CLAIMS = frozenset({"aud", "iss", "exp", "nbf", "iat", "sub", "jti"})
+
+
+class JwtDecodeError(click.ClickException):
+    """An expected failure, shown as ``Error: <fixed message>`` with exit 1."""
+
+    exit_code = 1
+
+
+def _describe_jwt_error(exc: jwt.PyJWTError, *, audience: str | None) -> str:
+    """Map a PyJWT exception to a fixed message by type, most specific first."""
+    if isinstance(exc, jwt_errors.PyJWKClientConnectionError):
+        return MSG_JWKS_UNREACHABLE
+    if isinstance(exc, jwt_errors.PyJWKClientError):
+        return MSG_JWKS_NO_KEY
+    if isinstance(
+        exc,
+        jwt_errors.PyJWKSetError | jwt_errors.PyJWKError | jwt_errors.InvalidKeyError,
+    ):
+        return MSG_JWKS_KEY_SET
+    if isinstance(exc, jwt_errors.ExpiredSignatureError):
+        return "Signature has expired"
+    if isinstance(exc, jwt_errors.ImmatureSignatureError):
+        return "The token is not yet valid (nbf or iat is in the future)"
+    if isinstance(exc, jwt_errors.InvalidAudienceError):
+        if audience is None:
+            return (
+                "Invalid audience: the token has an audience (aud) claim; "
+                "pass the expected value with --aud"
+            )
+        return "Invalid audience: the token's audience does not match --aud"
+    if isinstance(exc, jwt_errors.InvalidIssuerError):
+        return "Invalid issuer: the token's issuer does not match --iss"
+    if isinstance(exc, jwt_errors.MissingRequiredClaimError):
+        if exc.claim in _REPORTABLE_CLAIMS:
+            return f"The token is missing the required '{exc.claim}' claim"
+        return "The token is missing a required claim"
+    if isinstance(exc, jwt_errors.InvalidSignatureError):
+        return "Signature verification failed"
+    if isinstance(exc, jwt_errors.InvalidAlgorithmError):
+        return "The token's algorithm is not allowed for JWKS verification"
+    if isinstance(exc, jwt_errors.InvalidIssuedAtError):
+        return "The token's issued-at (iat) claim is invalid"
+    if isinstance(exc, jwt_errors.DecodeError):
+        return MSG_MALFORMED
+    if isinstance(exc, jwt_errors.InvalidTokenError):
+        return "Invalid token"
+    return "The token could not be decoded or verified"
+
+
+def format_timestamp_fields(payload: dict[str, Any]) -> dict[str, Any]:
     """Convert common epoch fields to include ISO time alongside raw epoch."""
-    formatted = {}
+    formatted: dict[str, Any] = {}
     for key, value in payload.items():
         if key in TIME_KEYS:
             try:
                 ts = int(value)
-                dt = datetime.fromtimestamp(ts, tz=timezone.utc)
+                dt = datetime.fromtimestamp(ts, tz=UTC)
                 iso = dt.isoformat()
                 formatted[key] = {
                     "raw": value,
                     "iso": iso,
                 }
-            except Exception:
+            except (TypeError, ValueError, OverflowError, OSError):
+                # Not an integer epoch, or outside the platform's time range.
                 formatted[key] = value
         else:
             formatted[key] = value
     return formatted
 
 
-def decode_no_verify(token: str) -> Tuple[dict, dict]:
+def decode_no_verify(token: str) -> tuple[dict[str, Any], dict[str, Any]]:
     """Decode header and payload without verifying the signature (for inspection)."""
     header = jwt.get_unverified_header(token)
     algorithms = [header["alg"]] if "alg" in header else None
@@ -46,12 +129,12 @@ def decode_no_verify(token: str) -> Tuple[dict, dict]:
 def verify_with_jwks(
     token: str,
     jwks_url: str,
-    audience: Optional[str] = None,
-    issuer: Optional[List[str]] = None,
-) -> Tuple[dict, dict]:
+    audience: str | None = None,
+    issuer: list[str] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Verify token using a JWKS URL; returns (header, payload)."""
     header = jwt.get_unverified_header(token)
-    key = PyJWKClient(jwks_url).get_signing_key_from_jwt(token).key
+    key = _signing_key(token, jwks_url)
     payload = jwt.decode(
         token,
         key=key,
@@ -72,7 +155,36 @@ def verify_with_jwks(
     return header, payload
 
 
-def pretty_print_jwt(header: dict, payload: dict) -> None:
+def _signing_key(token: str, jwks_url: str) -> Any:
+    """Fetch the JWKS and select the key for ``token``.
+
+    PyJWT exceptions propagate unchanged. Other failures that retrieving or
+    parsing an untrusted JWKS can raise are mapped to fixed messages here,
+    because their meaning depends on this phase.
+    """
+    try:
+        # The same parse PyJWKClient performs, done first so that malformed
+        # URLs are reported without contacting anything.
+        urllib.request.Request(jwks_url)
+    except ValueError as exc:
+        raise JwtDecodeError(MSG_JWKS_URL) from exc
+    try:
+        return PyJWKClient(jwks_url).get_signing_key_from_jwt(token).key
+    except http.client.InvalidURL as exc:  # e.g. a non-numeric port
+        raise JwtDecodeError(MSG_JWKS_URL) from exc
+    except http.client.HTTPException as exc:  # e.g. truncated response
+        raise JwtDecodeError(MSG_JWKS_UNREACHABLE) from exc
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise JwtDecodeError(MSG_JWKS_NOT_JSON) from exc
+    except (ValueError, TypeError, AttributeError) as exc:
+        # Raised by PyJWT/cryptography while loading malformed key material,
+        # e.g. RSA numbers out of range, non-string members, non-object keys.
+        raise JwtDecodeError(MSG_JWKS_KEY_SET) from exc
+    except OSError as exc:  # socket and HTTP errors not wrapped by PyJWT
+        raise JwtDecodeError(MSG_JWKS_UNREACHABLE) from exc
+
+
+def pretty_print_jwt(header: dict[str, Any], payload: dict[str, Any]) -> None:
     print("=== Header ===")
     print(json.dumps(header, indent=2, sort_keys=True, ensure_ascii=False))
     print()
@@ -80,15 +192,20 @@ def pretty_print_jwt(header: dict, payload: dict) -> None:
     print(json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False))
 
 
-def _read_token_from_inputs(token: Optional[str], token_file: Optional[click.File]) -> str:
+def _read_token_from_inputs(token: str | None, token_file: TextIO | None) -> str:
     if token:
         return token.strip()
-    if token_file:
-        return token_file.read().strip()
-    if not sys.stdin.isatty():
-        data = sys.stdin.read().strip()
-        if data:
-            return data
+    try:
+        if token_file:
+            return token_file.read().strip()
+        if not sys.stdin.isatty():
+            data = sys.stdin.read().strip()
+            if data:
+                return data
+    except UnicodeDecodeError as exc:
+        raise JwtDecodeError(MSG_INPUT_ENCODING) from exc
+    except OSError as exc:
+        raise JwtDecodeError(MSG_INPUT_UNREADABLE) from exc
     raise click.UsageError("TOKEN argument, --file, or stdin input is required")
 
 
@@ -118,12 +235,12 @@ def _read_token_from_inputs(token: Optional[str], token_file: Optional[click.Fil
     help="Print raw timestamps (raw) or include ISO times (pretty-time)",
 )
 def cli(
-    token: Optional[str],
-    token_file: Optional[click.File],
+    token: str | None,
+    token_file: TextIO | None,
     verify: bool,
-    jwks: Optional[str],
-    aud: Optional[str],
-    iss: Tuple[str, ...],
+    jwks: str | None,
+    aud: str | None,
+    iss: tuple[str, ...],
     raw: bool,
 ) -> None:
     """Decode a JSON Web Token.
@@ -132,25 +249,48 @@ def cli(
     By default, signature verification is disabled (inspection mode).
     Enable --verify with --jwks to verify using a JWKS endpoint.
     """
+    debug = os.environ.get(DEBUG_ENV) == "1"
     try:
-        tok = _read_token_from_inputs(token, token_file)
+        _decode(token, token_file, verify, jwks, aud, iss, raw)
+    except JwtDecodeError as exc:
+        if debug:
+            traceback.print_exception(exc, file=sys.stderr)
+        raise
+    except (click.ClickException, click.exceptions.Exit, click.Abort):
+        raise
+    except Exception as exc:
+        # Public boundary: an unexpected error is a defect. Report only its
+        # type, because its message or chained exceptions may hold secrets.
+        if debug:
+            raise
+        raise JwtDecodeError(MSG_UNEXPECTED.format(type(exc).__name__)) from None
 
+
+def _decode(
+    token: str | None,
+    token_file: TextIO | None,
+    verify: bool,
+    jwks: str | None,
+    aud: str | None,
+    iss: tuple[str, ...],
+    raw: bool,
+) -> None:
+    tok = _read_token_from_inputs(token, token_file)
+    try:
         if verify:
             if not jwks:
                 raise click.UsageError("--jwks is required when using --verify")
             header, payload = verify_with_jwks(tok, jwks, aud, list(iss) or None)
         else:
             header, payload = decode_no_verify(tok)
+    except jwt.PyJWTError as exc:
+        audience = aud if verify else None
+        raise JwtDecodeError(_describe_jwt_error(exc, audience=audience)) from exc
 
-        if not raw:
-            payload = format_timestamp_fields(payload)
+    if not raw:
+        payload = format_timestamp_fields(payload)
 
-        pretty_print_jwt(header, payload)
-    except click.UsageError:
-        raise
-    except Exception as e:
-        click.echo(f"Error: {e}", err=True)
-        sys.exit(1)
+    pretty_print_jwt(header, payload)
 
 
 if __name__ == "__main__":

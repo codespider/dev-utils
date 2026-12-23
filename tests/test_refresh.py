@@ -145,10 +145,13 @@ def test_unreachable_remote_fails_without_prompt_and_masks_credentials(
 ):
     repo.merged_gone("feature/login")
     repo.git("remote", "set-url", "origin", "https://alice:s3cret@127.0.0.1:9/repo.git")
-    confirmations = []
-    monkeypatch.setattr(
-        cli_module, "_confirm", lambda prompt: confirmations.append(prompt) or True
-    )
+    confirmations: list[str] = []
+
+    def confirm(prompt: str) -> bool:
+        confirmations.append(prompt)
+        return True
+
+    monkeypatch.setattr(cli_module, "_confirm", confirm)
     result = run_cli(repo.path, "--apply", interactive=True)
     assert result.exit_code == 1
     assert "remote refresh failed" in result.output

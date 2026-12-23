@@ -7,6 +7,7 @@ import os
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import NoReturn
 
 import click
 
@@ -47,11 +48,11 @@ def _warn(message: str) -> None:
     click.echo(f"repo: warning: {message}", err=True)
 
 
-def guarded(func: Callable) -> Callable:
+def guarded[**P](func: Callable[P, int | None]) -> Callable[P, NoReturn]:
     """Map expected failures to exit statuses without tracebacks."""
 
     @functools.wraps(func)
-    def wrapper(*args, **kwargs):
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> NoReturn:
         try:
             code = func(*args, **kwargs)
         except UsageProblem as exc:

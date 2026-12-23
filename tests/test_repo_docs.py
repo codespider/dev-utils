@@ -57,16 +57,17 @@ def shell_env(tmp_path, code_root):
     return env, bin_dir
 
 
-SHELLS = [s for s in ("bash", "zsh") if shutil.which(s)]
+# Shell name -> absolute path, for the shells installed on this machine.
+SHELLS = {name: path for name in ("bash", "zsh") if (path := shutil.which(name))}
 
 
 def run_rcd(shell: str, env: dict, start: Path, extra: dict | None = None):
     probe = 'rcd\nrc=$?\necho "PWD=$PWD"\necho "STATUS=$rc"\n'
     script = f'{rcd_function()}\ncd "{start}"\n{probe}'
     if shell == "bash":
-        argv = [shutil.which("bash"), "--noprofile", "--norc", "-c", script]
+        argv = [SHELLS[shell], "--noprofile", "--norc", "-c", script]
     else:
-        argv = [shutil.which("zsh"), "-f", "-c", script]
+        argv = [SHELLS[shell], "-f", "-c", script]
     proc = subprocess.run(
         argv, env={**env, **(extra or {})}, capture_output=True, text=True
     )
@@ -116,7 +117,9 @@ def test_rcd_without_fzf(shell, shell_env, code_root, tmp_path):
 
 
 def organizer_section() -> str:
-    return README.split("## Repository organizer", 1)[1]
+    """The organizer section only, up to the next level-2 heading."""
+    section = README.split("## Repository organizer", 1)[1]
+    return section.split("\n## ", 1)[0]
 
 
 def test_documented_labels_and_exit_codes():

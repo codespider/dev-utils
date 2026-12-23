@@ -19,13 +19,33 @@ Inspect JWTs quickly from the terminal.
 
 Note: pretty timestamps are shown by default. Use `--raw` to print raw epoch values.
 
+**Sensitive tokens.** A token passed as an argument can end up in your shell
+history and is visible to other local users in process listings. For real
+credentials prefer `--file token.jwt` or standard input
+(`jwt-decode < token.jwt`).
+
+**Errors.** A failure prints one `Error: …` line with a fixed message. The
+tool never echoes the token, the `--jwks` URL, JWKS response content or
+library error text. To diagnose a problem, set `JWT_DECODE_DEBUG=1` to show
+the underlying traceback. Debug output may contain sensitive data (tokens,
+URLs with credentials), so do not share it unredacted.
+
+**Exit status.**
+
+| Status | Meaning |
+|---|---|
+| 0 | Token decoded (and verified, with `--verify`) |
+| 1 | Malformed token, unreadable input, JWKS retrieval failure, failed verification, or an unexpected internal error |
+| 2 | Usage error (no token input, `--file` cannot be opened, `--verify` without `--jwks`) |
+
 ## Git branch cleanup (CLI)
 `git-branch-cleanup` finds local branches whose remote branch was deleted after
 being merged, explains every decision, and deletes only what it can prove is
 safe. It is deliberately not called `git-clean` (Git's `git clean` deletes
 untracked files).
 
-- Install from a checkout (installs both `jwt-decode` and `git-branch-cleanup`):
+- Install from a checkout (installs all three commands: `jwt-decode`,
+  `git-branch-cleanup` and `repo`):
   ```bash
   uv tool install .
   # or
@@ -304,3 +324,49 @@ original only as a behavioural reference; no code was copied. To migrate:
 | `pull` required `master` as the only branch, missed untracked files, ran a plain `git pull`, stopped on the first error | Any default branch, untracked files count as dirty, verified fast-forward only, skip reasons, batch continues, non-zero exit on failure |
 | No status overview | `repo status` |
 | `make install` linked into `/usr/local/bin` and edited `~/.zshrc` | `uv tool install` / `pipx install`; shell function is opt-in |
+
+## Development
+
+Requires Python 3.13 or newer and [uv](https://docs.astral.sh/uv/).
+`pyproject.toml` and `uv.lock` are the only dependency definitions.
+
+- **Runtime dependencies** (installed with the package): `click` and
+  `pyjwt[crypto]`.
+- **Development dependencies** (the `dev` group; installed by `uv sync`, never
+  shipped with the package): pytest, Ruff and mypy.
+
+Set up the environment:
+
+```bash
+uv sync --locked
+```
+
+Quality checks. These run **offline** once the environment is synced:
+
+```bash
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy src tests
+uv run pytest -q
+```
+
+To apply formatting locally:
+
+```bash
+uv run ruff format .
+```
+
+Packaging verification and building:
+
+```bash
+uv run pytest -m packaging   # build, inspect and install the wheel and sdist in temporary environments
+uv build                     # write the sdist and wheel to dist/
+```
+
+**Network access.** `uv sync --locked`, `uv lock`, `uv build` and
+`uv run pytest -m packaging` may need to download dependencies, unless uv's
+cache already has them. The default tests use only temporary directories,
+local Git repositories and simulated JWKS responses. They never read or change
+your Git configuration, your repositories or your installed tools. Packaging
+tests are opt-in because they build the package and install it into temporary
+virtual environments.

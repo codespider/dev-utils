@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -20,7 +21,13 @@ from conftest import CHECKOUT, git
 
 pytestmark = pytest.mark.packaging
 
-UV = shutil.which("uv")
+
+@pytest.fixture(scope="module")
+def uv() -> str:
+    path = shutil.which("uv")
+    if path is None:
+        pytest.skip("uv is not installed")
+    return path
 
 
 def _unsigned_token() -> str:
@@ -32,9 +39,7 @@ def _unsigned_token() -> str:
 
 
 @pytest.fixture(scope="module")
-def wheel(tmp_path_factory) -> Path:
-    if UV is None:
-        pytest.skip("uv is not installed")
+def wheel(uv: str, tmp_path_factory: pytest.TempPathFactory) -> Path:
     out = tmp_path_factory.mktemp("dist")
     # Build from a copy so the checkout's build/ and egg-info are not touched.
     src = tmp_path_factory.mktemp("src") / "dev-utils"
@@ -46,7 +51,7 @@ def wheel(tmp_path_factory) -> Path:
         ),
     )
     subprocess.run(
-        [UV, "build", "--out-dir", str(out), str(src)],
+        [uv, "build", "--out-dir", str(out), str(src)],
         check=True,
         capture_output=True,
     )
@@ -56,7 +61,7 @@ def wheel(tmp_path_factory) -> Path:
 
 
 @pytest.fixture(scope="module")
-def sdist(wheel) -> Path:
+def sdist(wheel: Path) -> Path:
     sdists = list(wheel.parent.glob("dev_utils-*.tar.gz"))
     assert len(sdists) == 1
     return sdists[0]
@@ -82,7 +87,9 @@ def test_sdist_licence(sdist):
         names = tf.getnames()
         top = names[0].split("/")[0]
         assert f"{top}/LICENSE" in names
-        pkg_info = tf.extractfile(f"{top}/PKG-INFO").read().decode()
+        member = tf.extractfile(f"{top}/PKG-INFO")
+        assert member is not None, "PKG-INFO is not a regular file"
+        pkg_info = member.read().decode()
     assert "License-Expression: MIT" in pkg_info.splitlines()
 
 
@@ -103,6 +110,8 @@ def test_wheel_metadata(wheel):
     for forbidden in (
         "pytest",
         "ruff",
+        "mypy",
+        "invoke",
         "typer",
         "plumbum",
         "parse",
@@ -110,21 +119,35 @@ def test_wheel_metadata(wheel):
         "rich",
     ):
         assert not any(forbidden in r.lower() for r in requires), requires
+    # Exactly the two runtime dependencies, with no environment markers.
+    names_only = sorted(
+        re.split(r"[<>=!~ ;]", r.removeprefix("Requires-Dist: "), maxsplit=1)[0]
+        for r in requires
+    )
+    assert names_only == ["click", "pyjwt[crypto]"], requires
+    assert not any(";" in r for r in requires), requires
     assert "jwt_util.py" in names
     for package in ("git_branch_cleanup", "git_common", "repo_organizer"):
         assert any(n.startswith(f"{package}/") for n in names), package
     assert not any(n.startswith(("tests/", "cli/", "repo/")) for n in names)
-    legacy = {"setup.py", "Pipfile", "Pipfile.lock", "Makefile", "main.py"}
+    legacy = {
+        "setup.py",
+        "Pipfile",
+        "Pipfile.lock",
+        "Makefile",
+        "main.py",
+        "tasks.py",
+    }
     assert not any(n.rsplit("/", 1)[-1] in legacy for n in names)
 
 
 @pytest.fixture(scope="module")
-def venv(wheel, tmp_path_factory) -> Path:
+def venv(uv: str, wheel: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     env_dir = tmp_path_factory.mktemp("venv") / "env"
-    subprocess.run([UV, "venv", "-q", str(env_dir)], check=True)
+    subprocess.run([uv, "venv", "-q", str(env_dir)], check=True)
     subprocess.run(
         [
-            UV,
+            uv,
             "pip",
             "install",
             "-q",
@@ -216,3 +239,121 @@ def test_installed_repo_command(venv, tmp_path):
     dry = _run(venv, "repo", "--root", str(root), "pull", "--dry-run", cwd=outside)
     assert dry.returncode == 0, dry.stderr
     assert "Dry run:" in dry.stdout
+
+
+def _metadata(wheel: Path) -> str:
+    with zipfile.ZipFile(wheel) as zf:
+        name = next(n for n in zf.namelist() if n.endswith(".dist-info/METADATA"))
+        return zf.read(name).decode()
+
+
+def test_wheel_descriptive_metadata(wheel: Path) -> None:
+    meta = _metadata(wheel)
+    headers, _, body = meta.partition("\n\n")
+    lines = headers.splitlines()
+    assert "Name: dev-utils" in lines
+    assert "Version: 0.1.0" in lines
+    assert "Requires-Python: >=3.13" in lines
+    assert (
+        "Summary: Command-line utilities for Git repository management, safe "
+        "branch cleanup and JWT inspection and verification."
+    ) in lines
+    assert "Description-Content-Type: text/markdown" in lines
+    assert body.startswith((CHECKOUT / "README.md").read_text()[:200])
+    assert "Project-URL: Repository, https://github.com/codespider/dev-utils" in lines
+    assert (
+        "Project-URL: Issues, https://github.com/codespider/dev-utils/issues" in lines
+    )
+    assert any(ln.startswith("Keywords: ") for ln in lines)
+    classifiers = [
+        ln.removeprefix("Classifier: ") for ln in lines if ln.startswith("Classifier: ")
+    ]
+    assert "Programming Language :: Python :: 3.13" in classifiers
+    assert "Programming Language :: Python :: 3 :: Only" in classifiers
+    minors = [
+        c for c in classifiers if c.startswith("Programming Language :: Python :: 3.")
+    ]
+    assert minors == ["Programming Language :: Python :: 3.13"], classifiers
+    assert not any(
+        c.startswith(("License ::", "Operating System ::", "Development Status ::"))
+        for c in classifiers
+    )
+
+
+def _sdist_names(sdist: Path) -> list[str]:
+    with tarfile.open(sdist) as tf:
+        return [name.split("/", 1)[1] for name in tf.getnames() if "/" in name]
+
+
+def test_sdist_contains_complete_test_suite(sdist: Path) -> None:
+    names = set(_sdist_names(sdist))
+    tests = {f"tests/{p.name}" for p in (CHECKOUT / "tests").glob("*.py")}
+    assert {
+        "tests/conftest.py",
+        "tests/helpers.py",
+        "tests/organizer_support.py",
+    } <= tests
+    assert tests <= names, sorted(tests - names)
+    for required in (
+        "pyproject.toml",
+        "uv.lock",
+        "README.md",
+        "LICENSE",
+        "src/jwt_util.py",
+    ):
+        assert required in names, required
+
+
+def test_sdist_excludes_generated_and_local_files(sdist: Path) -> None:
+    # The sdist is built from a copy of the working checkout, which normally
+    # contains caches, bytecode and local configuration.
+    for name in _sdist_names(sdist):
+        parts = name.split("/")
+        assert not any(
+            p
+            in {
+                "__pycache__",
+                ".pytest_cache",
+                ".mypy_cache",
+                ".ruff_cache",
+                ".idea",
+                ".venv",
+                ".git",
+                "openspec",
+                ".claude",
+            }
+            for p in parts
+        ), name
+        assert not name.startswith("src/cli"), name
+        assert not name.endswith((".pyc", ".pyo", "~", ".swp")), name
+        assert parts[-1] not in {".envrc", ".DS_Store"}, name
+
+
+@pytest.fixture(scope="module")
+def rebuilt_wheel(
+    uv: str, sdist: Path, tmp_path_factory: pytest.TempPathFactory
+) -> Path:
+    """A wheel built from the extracted sdist, without the checkout."""
+    extracted = tmp_path_factory.mktemp("sdist-src")
+    with tarfile.open(sdist) as tf:
+        tf.extractall(extracted, filter="data")
+    (source,) = extracted.iterdir()
+    out = tmp_path_factory.mktemp("rebuilt")
+    subprocess.run(
+        [uv, "build", "--wheel", "--out-dir", str(out), str(source)],
+        check=True,
+        capture_output=True,
+    )
+    (rebuilt,) = out.glob("dev_utils-*.whl")
+    return rebuilt
+
+
+def test_wheel_rebuilt_from_sdist_matches(wheel: Path, rebuilt_wheel: Path) -> None:
+    def contents(path: Path) -> tuple[list[str], str]:
+        with zipfile.ZipFile(path) as zf:
+            names = sorted(zf.namelist())
+            ep = zf.read(next(n for n in names if n.endswith("entry_points.txt")))
+        return names, ep.decode()
+
+    assert contents(rebuilt_wheel) == contents(wheel)
+    assert _metadata(rebuilt_wheel) == _metadata(wheel)

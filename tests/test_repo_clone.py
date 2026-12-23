@@ -6,6 +6,7 @@ import os
 import stat
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -316,7 +317,7 @@ def test_reservation_filled_during_clone(code_root, remote, run_repo, monkeypatc
 
 
 @pytest.fixture
-def ssh_stub(tmp_path):
+def ssh_stub(tmp_path: Path) -> Callable[[str], Path]:
     def make(body: str) -> Path:
         stub = tmp_path / "ssh-stub"
         stub.write_text(f"#!/bin/sh\n{body}\n")
