@@ -13,6 +13,7 @@ import click
 from git_common.git import GitFailure, check_version, redact
 
 from . import clone as clone_mod
+from . import pull as pull_mod
 from . import status as status_mod
 from . import urls
 from .config import LAYOUTS, Root, resolve_root, validate_root
@@ -167,3 +168,31 @@ def clone(opts: Options, url: str) -> int:
     destination = clone_mod.clone(root, source, opts.layout, notify=_err)
     click.echo(str(destination))
     return 0
+
+
+@main.command("pull")
+@click.option(
+    "--dry-run",
+    is_flag=True,
+    help="Only report which repositories are eligible; no network, no changes.",
+)
+@click.pass_obj
+@guarded
+def pull(opts: Options, dry_run: bool) -> int:
+    """Fast-forward eligible repositories on their remote's default branch.
+
+    A repository is updated only if it is clean (including untracked files),
+    on the remote's default branch tracking it, with no operation in progress,
+    and the remote still reports that default branch. Only fast-forwards are
+    performed; repository Git hooks run as usual, so use it on trusted
+    repositories only. Updated lines show <old>..<new> commit IDs.
+    """
+    root = _root(opts)
+    check_version(root.path)
+    found = _discover(root, opts.layout)
+    report = pull_mod.run(found.repositories, dry_run=dry_run, emit=click.echo)
+    click.echo("")
+    click.echo(pull_mod.summary(report, dry_run=dry_run))
+    if report.interrupted:
+        return 130
+    return 1 if report.failed else 0
