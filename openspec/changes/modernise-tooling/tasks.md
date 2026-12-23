@@ -48,7 +48,7 @@ Work on `chore/modernise-tooling`. Every commit must leave the default tests gre
 
 ## 4. Mechanical Ruff fixes (commit: `style: resolve repository-wide Ruff findings`)
 
-- [ ] 4.1 Apply the safe `ruff check --fix` fixes and `ruff format`, wrap the E501 line, and switch to modern annotations: `TextIO | None` for the file object, `dict[str, Any]` and `datetime.UTC`. Verify the following:
+- [x] 4.1 Apply the safe `ruff check --fix` fixes and `ruff format`, wrap the E501 line, and switch to modern annotations: `TextIO | None` for the file object, `dict[str, Any]` and `datetime.UTC`. Verify the following:
   - only the 2 BLE001 findings remain;
   - `ruff format --check .` passes;
   - all JWT tests pass unchanged;

@@ -1,7 +1,7 @@
-from datetime import datetime, timezone
 import json
 import sys
-from typing import List, Optional, Tuple
+from datetime import UTC, datetime
+from typing import Any, TextIO
 
 import click
 import jwt
@@ -11,14 +11,14 @@ from jwt import PyJWKClient
 TIME_KEYS = ("iat", "exp", "nbf", "auth_time")
 
 
-def format_timestamp_fields(payload: dict) -> dict:
+def format_timestamp_fields(payload: dict[str, Any]) -> dict[str, Any]:
     """Convert common epoch fields to include ISO time alongside raw epoch."""
-    formatted = {}
+    formatted: dict[str, Any] = {}
     for key, value in payload.items():
         if key in TIME_KEYS:
             try:
                 ts = int(value)
-                dt = datetime.fromtimestamp(ts, tz=timezone.utc)
+                dt = datetime.fromtimestamp(ts, tz=UTC)
                 iso = dt.isoformat()
                 formatted[key] = {
                     "raw": value,
@@ -31,7 +31,7 @@ def format_timestamp_fields(payload: dict) -> dict:
     return formatted
 
 
-def decode_no_verify(token: str) -> Tuple[dict, dict]:
+def decode_no_verify(token: str) -> tuple[dict[str, Any], dict[str, Any]]:
     """Decode header and payload without verifying the signature (for inspection)."""
     header = jwt.get_unverified_header(token)
     algorithms = [header["alg"]] if "alg" in header else None
@@ -46,9 +46,9 @@ def decode_no_verify(token: str) -> Tuple[dict, dict]:
 def verify_with_jwks(
     token: str,
     jwks_url: str,
-    audience: Optional[str] = None,
-    issuer: Optional[List[str]] = None,
-) -> Tuple[dict, dict]:
+    audience: str | None = None,
+    issuer: list[str] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Verify token using a JWKS URL; returns (header, payload)."""
     header = jwt.get_unverified_header(token)
     key = PyJWKClient(jwks_url).get_signing_key_from_jwt(token).key
@@ -72,7 +72,7 @@ def verify_with_jwks(
     return header, payload
 
 
-def pretty_print_jwt(header: dict, payload: dict) -> None:
+def pretty_print_jwt(header: dict[str, Any], payload: dict[str, Any]) -> None:
     print("=== Header ===")
     print(json.dumps(header, indent=2, sort_keys=True, ensure_ascii=False))
     print()
@@ -80,7 +80,7 @@ def pretty_print_jwt(header: dict, payload: dict) -> None:
     print(json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False))
 
 
-def _read_token_from_inputs(token: Optional[str], token_file: Optional[click.File]) -> str:
+def _read_token_from_inputs(token: str | None, token_file: TextIO | None) -> str:
     if token:
         return token.strip()
     if token_file:
@@ -118,12 +118,12 @@ def _read_token_from_inputs(token: Optional[str], token_file: Optional[click.Fil
     help="Print raw timestamps (raw) or include ISO times (pretty-time)",
 )
 def cli(
-    token: Optional[str],
-    token_file: Optional[click.File],
+    token: str | None,
+    token_file: TextIO | None,
     verify: bool,
-    jwks: Optional[str],
-    aud: Optional[str],
-    iss: Tuple[str, ...],
+    jwks: str | None,
+    aud: str | None,
+    iss: tuple[str, ...],
     raw: bool,
 ) -> None:
     """Decode a JSON Web Token.
