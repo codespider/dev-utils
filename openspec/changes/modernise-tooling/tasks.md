@@ -4,18 +4,18 @@ Work on `chore/modernise-tooling`. Every commit must leave the default tests gre
 
 ## 1. Planning artifacts and baseline (commit: `docs: define developer tooling modernisation requirements`)
 
-- [ ] 1.1 Re-confirm the starting point. Verify that HEAD is `27899fd`, that the only untracked content is `openspec/changes/modernise-tooling/`, and that `uv lock --check` exits 0.
-- [ ] 1.2 Record the baseline and verify it matches design.md §1:
+- [x] 1.1 Re-confirm the starting point. Verify that HEAD is `27899fd`, that the only untracked content is `openspec/changes/modernise-tooling/`, and that `uv lock --check` exits 0.
+- [x] 1.2 Record the baseline and verify it matches design.md §1:
   - `ruff check .` reports 20 findings;
   - `ruff format --check .` reports 2 files to reformat;
   - default pytest gives 309 passed, 5 deselected, 0 skipped;
   - mypy with the approved config reports 36 findings (13 in src, 23 in tests).
-- [ ] 1.3 Validate and commit the planning artifacts. Verify that `openspec validate --all --strict` passes and that the commit contains only `openspec/changes/modernise-tooling/**`.
+- [x] 1.3 Validate and commit the planning artifacts. Verify that `openspec validate --all --strict` passes and that the commit contains only `openspec/changes/modernise-tooling/**`.
 
 ## 2. JWT regression coverage and strict pytest (commit: `test: establish JWT CLI regression coverage`)
 
-- [ ] 2.1 Create a fully annotated `tests/test_jwt_decode.py` with these helpers: `unsigned()`, a module-scoped in-memory RSA-2048 key and JWK (`kid` `k1`), `signed()`, and a `run()` helper based on `CliRunner`. Verify that `rg 'PRIVATE KEY' tests` finds nothing.
-- [ ] 2.2 Add input tests:
+- [x] 2.1 Create a fully annotated `tests/test_jwt_decode.py` with these helpers: `unsigned()`, a module-scoped in-memory RSA-2048 key and JWK (`kid` `k1`), `signed()`, and a `run()` helper based on `CliRunner`. Verify that `rg 'PRIVATE KEY' tests` finds nothing.
+- [x] 2.2 Add input tests:
   - positional, file and piped stdin;
   - whitespace stripping;
   - no input (exit 2 with the exact message);
@@ -23,18 +23,18 @@ Work on `chore/modernise-tooling`. Every commit must leave the default tests gre
   - precedence;
   - a whitespace-only positional token (exit 1);
   - malformed `abc` and `not.a.jwt` (exit 1, one `Error:` line, empty stdout, token absent).
-- [ ] 2.3 Add output tests: an exact full-stdout comparison covering nested, null, boolean, float, Unicode and custom claims under `--raw`; plus `--help`/`-h`.
-- [ ] 2.4 Add timestamp tests over `iat`/`exp`/`nbf`/`auth_time`:
+- [x] 2.3 Add output tests: an exact full-stdout comparison covering nested, null, boolean, float, Unicode and custom claims under `--raw`; plus `--help`/`-h`.
+- [x] 2.4 Add timestamp tests over `iat`/`exp`/`nbf`/`auth_time`:
   - 0, 1700000000 and `"1700000000"`;
   - `null`, `"abc"`, `"1.5"`, `[1]` and 10**20 printed unchanged;
   - the `true`/`1.9` → epoch 1 quirk;
   - a custom claim `created: 0` left unconverted;
   - `--raw`.
-- [ ] 2.5 Add verification tests, mocked, with `.invalid` hosts only. Error tests assert only the exit status, one `Error:` line, empty stdout and the absence of the token.
+- [x] 2.5 Add verification tests, mocked, with `.invalid` hosts only. Error tests assert only the exit status, one `Error:` line, empty stdout and the absence of the token.
   - Pass/usage cases: inspection of an expired token; `--verify` without `--jwks` (exit 2); success with `--aud`/`--iss`.
   - Exit 1: expired; wrong aud; aud without `--aud`; wrong iss; `alg=none`; unknown kid; JWKS without keys; JWKS `{"nope": 1}`; `urlopen` raising `URLError`/`TimeoutError`; a non-JSON body; non-UTF-8 `--file`.
-- [ ] 2.6 Add `--strict-markers --strict-config` to pytest `addopts`. Verify that a throwaway test in a temporary directory, using an unregistered marker and run against this config, fails collection, and that `pytest -m packaging --collect-only -q` still selects only the 5 packaging tests.
-- [ ] 2.7 Verify that `uv run --frozen pytest -q` passes (309 + new tests), and that `tests/test_jwt_decode.py` also passes under the `sandbox-exec` network-deny profile. Then commit.
+- [x] 2.6 Add `--strict-markers --strict-config` to pytest `addopts`. Verify that a throwaway test in a temporary directory, using an unregistered marker and run against this config, fails collection, and that `pytest -m packaging --collect-only -q` still selects only the 5 packaging tests.
+- [x] 2.7 Verify that `uv run --frozen pytest -q` passes (309 + new tests), and that `tests/test_jwt_decode.py` also passes under the `sandbox-exec` network-deny profile. Then commit.
 
 ## 3. Retire legacy tasks (commit: `chore: retire legacy Invoke and Poetry development tasks`)
 
