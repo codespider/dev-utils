@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import subprocess
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -45,13 +46,44 @@ def wheel(tmp_path_factory) -> Path:
         ),
     )
     subprocess.run(
-        [UV, "build", "--wheel", "--out-dir", str(out), str(src)],
+        [UV, "build", "--out-dir", str(out), str(src)],
         check=True,
         capture_output=True,
     )
     wheels = list(out.glob("dev_utils-*.whl"))
     assert len(wheels) == 1
     return wheels[0]
+
+
+@pytest.fixture(scope="module")
+def sdist(wheel) -> Path:
+    sdists = list(wheel.parent.glob("dev_utils-*.tar.gz"))
+    assert len(sdists) == 1
+    return sdists[0]
+
+
+def test_wheel_licence_metadata(wheel):
+    licence_text = (CHECKOUT / "LICENSE").read_text()
+    with zipfile.ZipFile(wheel) as zf:
+        names = zf.namelist()
+        meta = zf.read(next(n for n in names if n.endswith("METADATA"))).decode()
+        lic = [n for n in names if n.endswith(".dist-info/licenses/LICENSE")]
+        assert len(lic) == 1, names
+        assert zf.read(lic[0]).decode() == licence_text
+    lines = meta.splitlines()
+    assert "License-Expression: MIT" in lines
+    assert "License-File: LICENSE" in lines
+    assert not any(ln.startswith("Classifier: License ::") for ln in lines)
+    assert "MIT License" in licence_text
+
+
+def test_sdist_licence(sdist):
+    with tarfile.open(sdist) as tf:
+        names = tf.getnames()
+        top = names[0].split("/")[0]
+        assert f"{top}/LICENSE" in names
+        pkg_info = tf.extractfile(f"{top}/PKG-INFO").read().decode()
+    assert "License-Expression: MIT" in pkg_info.splitlines()
 
 
 def test_wheel_metadata(wheel):
