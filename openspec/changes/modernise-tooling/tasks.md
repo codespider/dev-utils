@@ -117,15 +117,15 @@ Work on `chore/modernise-tooling`. Every commit must leave the default tests gre
 
 ## 8. Documentation (commit: `docs: document the development and verification workflow`)
 
-- [ ] 8.1 Tighten `organizer_section()` in `tests/test_repo_docs.py` so it ends at the next `## ` heading.
-- [ ] 8.2 JWT section of the README:
+- [x] 8.1 Tighten `organizer_section()` in `tests/test_repo_docs.py` so it ends at the next `## ` heading.
+- [x] 8.2 JWT section of the README:
   - add the exit-status table (0, 1, 2);
   - recommend stdin/`--file` for sensitive tokens;
   - document `JWT_DECODE_DEBUG=1` with its sensitivity warning;
   - fix "installs both".
 
   Verify that the rest of the end-user text is unchanged.
-- [ ] 8.3 Add `## Development` at the end of the README. Include every command from the developer-tooling spec, with `uv run ruff format .` listed separately and the offline checks clearly separated from commands that may download. Verify that `uv run pytest -q tests/test_repo_docs.py` passes. Then commit.
+- [x] 8.3 Add `## Development` at the end of the README. Include every command from the developer-tooling spec, with `uv run ruff format .` listed separately and the offline checks clearly separated from commands that may download. Verify that `uv run pytest -q tests/test_repo_docs.py` passes. Then commit.
 
 ## 9. Final verification and push
 

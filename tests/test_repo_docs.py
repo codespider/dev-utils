@@ -117,7 +117,9 @@ def test_rcd_without_fzf(shell, shell_env, code_root, tmp_path):
 
 
 def organizer_section() -> str:
-    return README.split("## Repository organizer", 1)[1]
+    """The organizer section only, up to the next level-2 heading."""
+    section = README.split("## Repository organizer", 1)[1]
+    return section.split("\n## ", 1)[0]
 
 
 def test_documented_labels_and_exit_codes():
