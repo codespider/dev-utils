@@ -22,7 +22,7 @@ Conventions:
 
 ## 3. Pygments security remediation
 
-- [ ] 3.1 Run `uv lock --upgrade-package pygments`. Verify: only pygments changes version in `uv.lock` (compared by script), the new version is ≥ 2.20.0, `uv lock --check` passes, `uv audit --locked --preview-features audit-command` exits 0, and all local gates pass. Commit as `build(deps): update pygments to resolve security advisory`.
+- [x] 3.1 Run `uv lock --upgrade-package pygments`. Verify: only pygments changes version in `uv.lock` (compared by script), the new version is ≥ 2.20.0, `uv lock --check` passes, `uv audit --locked --preview-features audit-command` exits 0, and all local gates pass. Commit as `build(deps): update pygments to resolve security advisory`.
 
 ## 4. Platform-specific tool requirements in tests
 
