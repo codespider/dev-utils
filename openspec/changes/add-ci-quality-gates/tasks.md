@@ -36,8 +36,8 @@ Conventions:
 
 ## 6. Dependency audit workflow
 
-- [ ] 6.1 Create `.github/workflows/audit.yml` (`Dependency audit`) as in design.md sections 1 and 9, with the same uv version and checksum policy, Python 3.14 bound through setup-python, `permissions: contents: read` and a 10 min timeout. Verify: actionlint exits 0.
-- [ ] 6.2 Confirm the exit codes with uv 0.14.0: a clean run gives 0, an unreachable `--service-url https://audit.invalid/` gives 2, and findings give 1. Use a synthetic stub for findings; never install a vulnerable version. Run the step's shell body with a stub `uv` on `PATH` exiting 0, 1 and 2. Verify: the matching annotation each time, and the exit code propagated. Commit as `ci: audit locked dependencies against OSV`.
+- [x] 6.1 Create `.github/workflows/audit.yml` (`Dependency audit`) as in design.md sections 1 and 9, with the same uv version and checksum policy, Python 3.14 bound through setup-python, `permissions: contents: read` and a 10 min timeout. Verify: actionlint exits 0.
+- [x] 6.2 Confirm the exit codes with uv 0.14.0: a clean run gives 0, an unreachable `--service-url https://audit.invalid/` gives 2, and findings give 1. Use a synthetic stub for findings; never install a vulnerable version. Run the step's shell body with a stub `uv` on `PATH` exiting 0, 1 and 2. Verify: the matching annotation each time, and the exit code propagated. Commit as `ci: audit locked dependencies against OSV`.
 
 ## 7. Dependabot
 
