@@ -23,6 +23,7 @@ import re
 import socket
 import ssl
 import time
+import types
 import urllib.error
 import urllib.request
 import warnings
@@ -251,6 +252,7 @@ class _ReplyStream(io.RawIOBase):
     def __init__(self, data: bytes, error: BaseException | None) -> None:
         self._data = memoryview(data)
         self._error = error
+        self.consumed = 0
 
     def readable(self) -> bool:
         return True
@@ -263,6 +265,7 @@ class _ReplyStream(io.RawIOBase):
         size = min(len(buffer), len(self._data))
         buffer[:size] = self._data[:size]
         self._data = self._data[size:]
+        self.consumed += size
         return size
 
 
@@ -362,6 +365,12 @@ class FakeHTTPSConnection(http.client.HTTPSConnection):
     def response_closed(self) -> bool:
         """Whether the reader for the HTTP response (not CONNECT) was closed."""
         return self.fake_socket.readers[-1].closed
+
+    @property
+    def bytes_received(self) -> int:
+        """How many response bytes (not CONNECT) were taken from the server."""
+        stream: _ReplyStream = self.fake_socket.readers[-1].raw
+        return stream.consumed
 
 
 @pytest.fixture
@@ -1386,45 +1395,79 @@ def test_unreachable_jwks_url_query_is_not_echoed(
     assert_no_leak(result, SENTINEL)
 
 
-def _retrieval_errors() -> list[tuple[BaseException, str]]:
-    from jwt import exceptions as e
-
-    headers = http.client.HTTPMessage()
-    headers["Authorization"] = f"Bearer {SENTINEL}"
+def _retrieval_errors() -> list[tuple[Reply, str]]:
+    timed_out = "Error: Could not retrieve the JWKS: the request timed out\n"
+    tls = (
+        "Error: Could not retrieve the JWKS: the server's TLS certificate could "
+        "not be verified\n"
+    )
     return [
-        (e.PyJWKClientConnectionError(SENTINEL), JWKS_UNREACHABLE),
-        (e.PyJWKClientError(SENTINEL), JWKS_KEY_SET),
-        (urllib.error.URLError(SENTINEL), JWKS_UNREACHABLE),
+        (Reply(connect_error=ConnectionRefusedError(SENTINEL)), JWKS_UNREACHABLE),
+        (Reply(connect_error=ConnectionResetError(SENTINEL)), JWKS_UNREACHABLE),
+        (Reply(connect_error=OSError(SENTINEL)), JWKS_UNREACHABLE),
+        (Reply(connect_error=TimeoutError(SENTINEL)), timed_out),
+        (Reply(connect_error=ssl.SSLCertVerificationError(SENTINEL)), tls),
+        (Reply(connect_error=ssl.SSLError(SENTINEL)), JWKS_UNREACHABLE),
+        (Reply(read_error=ConnectionResetError(SENTINEL)), JWKS_UNREACHABLE),
+        (Reply(read_error=TimeoutError(SENTINEL)), timed_out),
         (
-            urllib.error.HTTPError(
-                f"https://x.invalid/?t={SENTINEL}", 401, SENTINEL, headers, None
+            Reply(
+                http_response(b"{", content_length=100),
+                read_error=ConnectionResetError(SENTINEL),
             ),
             JWKS_UNREACHABLE,
         ),
-        (ConnectionResetError(SENTINEL), JWKS_UNREACHABLE),
-        (TimeoutError(SENTINEL), JWKS_UNREACHABLE),
-        (http.client.IncompleteRead(SENTINEL.encode()), JWKS_UNREACHABLE),
-        (http.client.InvalidURL(SENTINEL), JWKS_UNREACHABLE),
-        (json.JSONDecodeError(SENTINEL, SENTINEL, 0), JWKS_NOT_JSON),
-        (UnicodeDecodeError("utf-8", SENTINEL.encode(), 0, 1, SENTINEL), JWKS_NOT_JSON),
-        (RecursionError(SENTINEL), JWKS_NOT_JSON),
+        (
+            Reply(
+                http_response(b"{", content_length=100),
+                read_error=ssl.SSLError(SENTINEL),
+            ),
+            JWKS_UNREACHABLE,
+        ),
     ]
 
 
 @pytest.mark.parametrize(
-    ("error", "expected"),
+    ("reply", "expected"),
     _retrieval_errors(),
-    ids=lambda v: type(v).__name__ if isinstance(v, BaseException) else "",
+    ids=lambda v: (
+        type(v.connect_error or v.read_error).__name__ if isinstance(v, Reply) else ""
+    ),
 )
 def test_jwks_retrieval_errors_are_sanitised(
-    monkeypatch: pytest.MonkeyPatch, keys: KeyPair, error: BaseException, expected: str
+    https: FakeNetwork, keys: KeyPair, reply: Reply, expected: str
 ) -> None:
-    def raiser(self: jwt.PyJWKClient) -> None:
+    https.serve(reply)
+    url = f"{JWKS_URL}?access_token={SENTINEL}"
+    result = run("--verify", "--jwks", url, keys.sign(valid_claims()))
+    assert result.stderr == expected
+    assert_no_leak(result, SENTINEL)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        json.JSONDecodeError(SENTINEL, SENTINEL, 0),
+        ValueError(SENTINEL),
+        RecursionError(SENTINEL),
+    ],
+    ids=lambda v: type(v).__name__,
+)
+def test_jwks_parsing_errors_are_sanitised(
+    monkeypatch: pytest.MonkeyPatch,
+    https: FakeNetwork,
+    keys: KeyPair,
+    jwks: dict[str, Any],
+    error: BaseException,
+) -> None:
+    def raiser(*args: object, **kwargs: object) -> None:
         raise error
 
-    monkeypatch.setattr(jwt.PyJWKClient, "fetch_data", raiser)
+    # Only the command's own JSON parsing; PyJWT keeps the real json module.
+    fake_json = types.SimpleNamespace(loads=raiser, dumps=json.dumps)
+    monkeypatch.setattr(jwt_util, "json", fake_json)
     result = run("--verify", "--jwks", JWKS_URL, keys.sign(valid_claims()))
-    assert result.stderr == expected
+    assert result.stderr == JWKS_NOT_JSON
     assert_no_leak(result, SENTINEL)
 
 
@@ -1783,6 +1826,383 @@ def test_malformed_unrelated_keys_do_not_block(
     ]
     result = verify(keys.sign(valid_claims()), "--aud", "a")
     assert result.exit_code == 0, result
+
+
+# ---- bounded HTTPS-only JWKS retrieval -----------------------------------------
+
+TIMED_OUT = "Error: Could not retrieve the JWKS: the request timed out\n"
+TLS_FAILED = (
+    "Error: Could not retrieve the JWKS: the server's TLS certificate could not "
+    "be verified\n"
+)
+REDIRECTED = (
+    "Error: Could not retrieve the JWKS: the --jwks URL responded with a "
+    "redirect, which is not followed; use the final HTTPS URL\n"
+)
+TOO_LARGE = "Error: Could not retrieve the JWKS: the response exceeds the 1 MiB limit\n"
+MIB = 1024 * 1024
+PROXY = "http://proxy.example.invalid:3128"
+
+
+def jwks_body(keys: KeyPair, size: int | None = None) -> bytes:
+    """A valid JWKS document, padded with an unused member to ``size`` bytes."""
+    document: dict[str, Any] = {"keys": [keys.jwk], "pad": ""}
+    body = json.dumps(document).encode()
+    if size is not None:
+        document["pad"] = "x" * (size - len(body))
+        body = json.dumps(document).encode()
+        assert len(body) == size
+    return body
+
+
+def test_successful_retrieval_is_one_bounded_request(
+    keys: KeyPair, jwks: dict[str, Any], https: FakeNetwork
+) -> None:
+    result = verify(keys.sign(valid_claims()), "--aud", "a")
+    assert result.exit_code == 0, result
+    (conn,) = https.connections
+    assert len(https.requests) == 1
+    assert conn.timeout == 5
+    assert conn.response_closed
+    assert conn.fake_socket.closed
+
+
+def test_request_headers(
+    keys: KeyPair, jwks: dict[str, Any], https: FakeNetwork
+) -> None:
+    verify(keys.sign(valid_claims()), "--aud", "a")
+    head = https.requests[0].lower().splitlines()
+    assert head[0] == "get /keys http/1.1"
+    assert "host: jwks.example.invalid" in head
+    assert "accept: application/json" in head
+    assert not [h for h in head if h.startswith(("authorization", "cookie"))]
+    # Only http.client's default "identity": compression is never requested.
+    assert [h for h in head if h.startswith("accept-encoding")] in (
+        [],
+        ["accept-encoding: identity"],
+    )
+
+
+def test_tls_is_verified_against_the_jwks_host(
+    keys: KeyPair, jwks: dict[str, Any], https: FakeNetwork
+) -> None:
+    verify(keys.sign(valid_claims()), "--aud", "a")
+    (conn,) = https.connections
+    assert (conn.host, conn.port, conn.tunnel_host) == (
+        "jwks.example.invalid",
+        443,
+        None,
+    )
+    assert conn.server_hostname == "jwks.example.invalid"
+    assert conn.tls_context.verify_mode == ssl.CERT_REQUIRED
+    assert conn.tls_context.check_hostname is True
+
+
+def test_global_opener_is_not_changed(
+    keys: KeyPair, jwks: dict[str, Any], https: FakeNetwork
+) -> None:
+    before = getattr(urllib.request, "_opener", None)
+    assert verify(keys.sign(valid_claims()), "--aud", "a").exit_code == 0
+    assert getattr(urllib.request, "_opener", None) is before
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        (Reply(connect_error=ConnectionRefusedError(SENTINEL)), JWKS_UNREACHABLE),
+        (Reply(connect_error=TimeoutError(SENTINEL)), TIMED_OUT),
+        (Reply(read_error=TimeoutError(SENTINEL)), TIMED_OUT),
+        (
+            Reply(
+                http_response(b'{"keys": [', content_length=10**5),
+                read_error=TimeoutError(SENTINEL),
+            ),
+            TIMED_OUT,
+        ),
+        (Reply(connect_error=ssl.SSLCertVerificationError(SENTINEL)), TLS_FAILED),
+        (Reply(connect_error=ssl.SSLError(SENTINEL)), JWKS_UNREACHABLE),
+        (Reply(b"garbage " + SENTINEL.encode() + b"\r\n\r\n"), JWKS_UNREACHABLE),
+        (Reply(b""), JWKS_UNREACHABLE),
+    ],
+    ids=[
+        "refused",
+        "connect-timeout",
+        "header-read-timeout",
+        "body-read-timeout",
+        "tls-verification",
+        "other-tls-error",
+        "not-http",
+        "closed-without-response",
+    ],
+)
+def test_connection_failures(
+    keys: KeyPair, https: FakeNetwork, reply: Reply, expected: str
+) -> None:
+    https.serve(reply)
+    result = verify(keys.sign(valid_claims()))
+    assert result.stderr == expected
+    assert_no_leak(result, SENTINEL)
+    assert len(https.connections) == 1
+
+
+@pytest.mark.parametrize("status", [401, 404, 500, 203, 204])
+def test_non_200_status(keys: KeyPair, https: FakeNetwork, status: int) -> None:
+    https.serve_body(json.dumps({"keys": [], "x": SENTINEL}).encode(), status=status)
+    result = verify(keys.sign(valid_claims()))
+    assert result.stderr == JWKS_UNREACHABLE
+    assert_no_leak(result, SENTINEL)
+    assert https.connections[0].response_closed
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+@pytest.mark.parametrize(
+    "location",
+    [
+        f"https://{SENTINEL}.invalid/keys",
+        f"http://jwks.example.invalid/keys?{SENTINEL}",
+    ],
+    ids=["other-host", "http"],
+)
+def test_redirects_are_not_followed(
+    keys: KeyPair, https: FakeNetwork, status: int, location: str
+) -> None:
+    https.serve_body(
+        b"moved", status=status, reason="Moved", headers={"Location": location}
+    )
+    result = verify(keys.sign(valid_claims()))
+    assert result.stderr == REDIRECTED
+    assert_no_leak(result, SENTINEL, location)
+    assert [c.host for c in https.connections] == ["jwks.example.invalid"]
+    assert https.connections[0].response_closed
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"",
+        b"\xff\xfe{}",
+        b'\xef\xbb\xbf{"keys": []}',
+        b"<html>" + SENTINEL.encode() + b"</html>",
+        b"[" * 100000,
+        b"1" * 5000,
+    ],
+    ids=["empty", "invalid-utf8", "utf8-bom", "not-json", "deep-nesting", "huge-int"],
+)
+def test_invalid_bodies(keys: KeyPair, https: FakeNetwork, body: bytes) -> None:
+    https.serve_body(body)
+    result = verify(keys.sign(valid_claims()))
+    assert result.stderr == JWKS_NOT_JSON
+    assert_no_leak(result, SENTINEL)
+    assert https.connections[0].response_closed
+
+
+@pytest.mark.parametrize(
+    "framing",
+    [{}, {"content_length": None}, {"chunked": True}],
+    ids=["content-length", "close-delimited", "chunked"],
+)
+def test_body_of_exactly_one_mib_is_accepted(
+    keys: KeyPair, https: FakeNetwork, framing: dict[str, Any]
+) -> None:
+    https.serve_body(jwks_body(keys, MIB), **framing)
+    result = verify(keys.sign(valid_claims()), "--aud", "a")
+    assert result.exit_code == 0, result
+
+
+@pytest.mark.parametrize(
+    "framing",
+    [{}, {"content_length": None}, {"chunked": True}],
+    ids=["content-length", "close-delimited", "chunked"],
+)
+def test_body_over_one_mib_is_rejected(
+    keys: KeyPair, https: FakeNetwork, framing: dict[str, Any]
+) -> None:
+    https.serve_body(jwks_body(keys, MIB + 1), **framing)
+    result = verify(keys.sign(valid_claims()), "--aud", "a")
+    assert result.stderr == TOO_LARGE
+    assert_no_leak(result)
+    assert https.connections[0].response_closed
+
+
+def test_oversized_stream_stops_reading_near_the_limit(
+    keys: KeyPair, https: FakeNetwork
+) -> None:
+    https.serve_body(b"[" + b" " * (8 * MIB) + b"]", content_length=None)
+    result = verify(keys.sign(valid_claims()))
+    assert result.stderr == TOO_LARGE
+    # At most the limit plus one read, plus buffering and the header block.
+    assert https.connections[0].bytes_received < MIB + 2 * 65536
+
+
+def test_declared_oversize_is_rejected_before_reading(
+    keys: KeyPair, https: FakeNetwork
+) -> None:
+    https.serve_body(jwks_body(keys), content_length=MIB + 1)
+    result = verify(keys.sign(valid_claims()))
+    assert result.stderr == TOO_LARGE
+    assert https.connections[0].response_closed
+
+
+def test_understated_content_length_ignores_the_extra(
+    keys: KeyPair, https: FakeNetwork
+) -> None:
+    body = jwks_body(keys)
+    https.serve_body(body + b"x" * (2 * MIB), content_length=len(body))
+    result = verify(keys.sign(valid_claims()), "--aud", "a")
+    assert result.exit_code == 0, result
+
+
+def test_overstated_content_length_is_a_connection_error(
+    keys: KeyPair, https: FakeNetwork
+) -> None:
+    body = jwks_body(keys)
+    https.serve_body(body, content_length=len(body) + 100)
+    result = verify(keys.sign(valid_claims()), "--aud", "a")
+    assert result.stderr == JWKS_UNREACHABLE
+    assert https.connections[0].response_closed
+
+
+class SteppingClock:
+    """A ``time.monotonic`` stand-in that advances on every call."""
+
+    def __init__(self, *, step: float = 0.0, after_first: float = 0.0) -> None:
+        self.now = 0.0
+        self.step = step
+        self.after_first = after_first
+        self.calls = 0
+
+    def monotonic(self) -> float:
+        value = self.now
+        self.now += self.step + (self.after_first if self.calls == 0 else 0.0)
+        self.calls += 1
+        return value
+
+
+def test_deadline_stops_a_slow_body(
+    monkeypatch: pytest.MonkeyPatch, keys: KeyPair, https: FakeNetwork
+) -> None:
+    clock = SteppingClock(step=4.0)
+    monkeypatch.setattr(jwt_util, "time", clock)
+    https.serve_body(jwks_body(keys, 600 * 1024), content_length=None)
+    result = verify(keys.sign(valid_claims()), "--aud", "a")
+    assert result.stderr == TIMED_OUT
+    assert https.connections[0].response_closed
+    assert https.connections[0].bytes_received < 600 * 1024
+
+
+def test_deadline_already_passed_when_headers_arrive(
+    monkeypatch: pytest.MonkeyPatch, keys: KeyPair, https: FakeNetwork
+) -> None:
+    monkeypatch.setattr(jwt_util, "time", SteppingClock(after_first=16.0))
+    https.serve_body(jwks_body(keys))
+    result = verify(keys.sign(valid_claims()), "--aud", "a")
+    assert result.stderr == TIMED_OUT
+    assert https.connections[0].response_closed
+
+
+def test_fast_body_within_deadline(
+    monkeypatch: pytest.MonkeyPatch, keys: KeyPair, https: FakeNetwork
+) -> None:
+    monkeypatch.setattr(jwt_util, "time", SteppingClock(step=1.0))
+    https.serve_body(jwks_body(keys, 300 * 1024), content_length=None)
+    assert verify(keys.sign(valid_claims()), "--aud", "a").exit_code == 0
+
+
+def test_limits_are_the_approved_constants() -> None:
+    assert jwt_util.JWKS_TIMEOUT_SECONDS == 5
+    assert jwt_util.JWKS_DEADLINE_SECONDS == 15
+    assert jwt_util.JWKS_MAX_BYTES == MIB
+
+
+# ---- proxies (D11) -------------------------------------------------------------
+
+
+def test_https_proxy_is_used_through_a_verified_tunnel(
+    monkeypatch: pytest.MonkeyPatch,
+    keys: KeyPair,
+    jwks: dict[str, Any],
+    https: FakeNetwork,
+) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", PROXY)
+    result = verify(keys.sign(valid_claims()), "--aud", "a")
+    assert result.exit_code == 0, result
+    (conn,) = https.connections
+    assert (conn.host, conn.port) == ("proxy.example.invalid", 3128)
+    assert conn.tunnel_host == "jwks.example.invalid"
+    assert bytes(conn.fake_socket.sent).startswith(
+        b"CONNECT jwks.example.invalid:443 HTTP/1.1\r\n"
+    )
+    assert conn.server_hostname == "jwks.example.invalid"
+    assert conn.tls_context.verify_mode == ssl.CERT_REQUIRED
+    assert conn.tls_context.check_hostname is True
+    assert len(https.requests) == 1
+    assert https.requests[0].startswith("GET /keys HTTP/1.1")
+
+
+def test_lowercase_https_proxy_is_used(
+    monkeypatch: pytest.MonkeyPatch,
+    keys: KeyPair,
+    jwks: dict[str, Any],
+    https: FakeNetwork,
+) -> None:
+    monkeypatch.setenv("https_proxy", PROXY)
+    assert verify(keys.sign(valid_claims()), "--aud", "a").exit_code == 0
+    assert https.connections[0].host == "proxy.example.invalid"
+
+
+@pytest.mark.parametrize("no_proxy", ["jwks.example.invalid", ".example.invalid", "*"])
+def test_no_proxy_connects_directly(
+    monkeypatch: pytest.MonkeyPatch,
+    keys: KeyPair,
+    jwks: dict[str, Any],
+    https: FakeNetwork,
+    no_proxy: str,
+) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", PROXY)
+    monkeypatch.setenv("NO_PROXY", no_proxy)
+    assert verify(keys.sign(valid_claims()), "--aud", "a").exit_code == 0
+    (conn,) = https.connections
+    assert (conn.host, conn.tunnel_host) == ("jwks.example.invalid", None)
+    assert conn.tls_context.verify_mode == ssl.CERT_REQUIRED
+
+
+def test_proxy_does_not_follow_redirects(
+    monkeypatch: pytest.MonkeyPatch, keys: KeyPair, https: FakeNetwork
+) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", PROXY)
+    https.serve_body(
+        b"", status=302, reason="Found", headers={"Location": "http://x.invalid/"}
+    )
+    result = verify(keys.sign(valid_claims()))
+    assert result.stderr == REDIRECTED
+    assert len(https.connections) == 1
+
+
+def test_proxy_refusing_the_tunnel(
+    monkeypatch: pytest.MonkeyPatch, keys: KeyPair, https: FakeNetwork
+) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", PROXY)
+    https.serve(
+        Reply(
+            tunnel=(
+                f"HTTP/1.1 407 Proxy Authentication Required\r\nX-Reason: {SENTINEL}"
+                "\r\n\r\n"
+            ).encode()
+        )
+    )
+    result = verify(keys.sign(valid_claims()))
+    assert result.stderr == JWKS_UNREACHABLE
+    assert_no_leak(result, SENTINEL, "407")
+    assert https.requests == []
+
+
+def test_proxy_tls_failure_is_reported(
+    monkeypatch: pytest.MonkeyPatch, keys: KeyPair, https: FakeNetwork
+) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", PROXY)
+    https.serve(Reply(connect_error=ssl.SSLCertVerificationError(SENTINEL)))
+    result = verify(keys.sign(valid_claims()))
+    assert result.stderr == TLS_FAILED
 
 
 # ---- registered claims during verification -----------------------------------

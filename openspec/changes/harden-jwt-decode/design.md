@@ -155,7 +155,7 @@ _fetch_jwks(url) -> Any                          # one request, bounded, closed
 ```
 
 - A new opener is built for each call, and `install_opener` is never used, so global state is untouched.
-- `Accept-Encoding` is not sent, so there are no compression bombs.
+- Only http.client's default `Accept-Encoding: identity` is sent, so compressed responses are never requested or decoded (no compression bombs); a compressed body would simply fail as not-JSON.
 - No `Authorization` header is sent.
 - The default `User-Agent` is unchanged.
 - `HTTPError` objects are closed explicitly (they hold the socket).
@@ -241,7 +241,7 @@ Threads, signals or async I/O would be needed for a hard end-to-end limit, which
 - If `Content-Length` parses as an integer > 1 MiB, reject before reading.
 - Otherwise loop `response.read1(65536)`, accumulating until EOF, a total above 1 MiB (reject), or `time.monotonic()` past the deadline before the next read (reject as a timeout).
 - A missing `Content-Length` (chunked or close-delimited) is handled by the loop.
-- If `Content-Length` understates the body, `http.client` stops at the declared length and the rest is ignored. If it overstates the body, the result is an `IncompleteRead` connection error.
+- If `Content-Length` understates the body, `http.client` stops at the declared length and the rest is ignored. If it overstates the body, `HTTPResponse.read1` returns end-of-file early instead of raising, so `_read_limited` checks the remaining declared length at end-of-file and raises `IncompleteRead`, which is reported as a connection error.
 
 The `with` block closes the response on every path. HTTP errors are closed in the `except` path.
 

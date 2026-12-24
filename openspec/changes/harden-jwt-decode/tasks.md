@@ -173,7 +173,7 @@ The JWKS document is still obtained from `PyJWKClient(url).fetch_data()` in this
 
 ## 7. Secure and bounded JWKS retrieval (D10, D11)
 
-- [ ] 7.1 Tests first, all through `FakeHTTPSConnection`:
+- [x] 7.1 Tests first, all through `FakeHTTPSConnection`:
   - success, with exactly one request and the response and socket closed;
   - connection refused;
   - connect timeout and read timeout (both give the timeout message);
@@ -195,7 +195,7 @@ The JWKS document is still obtained from `PyJWKClient(url).fetch_data()` in this
     - `Content-Length` overstating the body (connection error);
   - the response deadline, with `time.monotonic` patched to advance per read, and with the deadline already passed when headers arrive (the timeout message);
   - the response closed on every failing path;
-  - the request carries no `Authorization` or `Accept-Encoding` header;
+  - the request carries no `Authorization` or cookie header, and no `Accept-Encoding` other than http.client's default `identity`;
   - TLS: a direct connection records `verify_mode == CERT_REQUIRED`, `check_hostname` and `server_hostname` equal to the `--jwks` host;
   - proxies (D11), all with isolated environment variables:
     - `HTTPS_PROXY` set: the connection goes to the proxy, `CONNECT` names the `--jwks` host and port, TLS is configured for the `--jwks` host, exactly one JWKS request;
@@ -204,11 +204,12 @@ The JWKS document is still obtained from `PyJWKClient(url).fetch_data()` in this
     - proxy plus a redirect: not followed, one request;
     - proxy refusing `CONNECT`: the connection message, no proxy response text in the output;
   - `urllib.request._opener` is unchanged after a run.
-- [ ] 7.2 Implement `_fetch_jwks` and `_read_limited` and the error classification of design §§7, 8 and 10, with constants `JWKS_TIMEOUT_SECONDS = 5`, `JWKS_DEADLINE_SECONDS = 15` and `JWKS_MAX_BYTES = 1024 * 1024`. Remove `PyJWKClient`, `http.client.InvalidURL` handling and the `urllib.request.Request(jwks_url)` pre-parse. Decide, per design §13, whether the transport stays in `jwt_util.py`. Verify:
+- [x] 7.2 Implement `_fetch_jwks` and `_read_limited` and the error classification of design §§7, 8 and 10, with constants `JWKS_TIMEOUT_SECONDS = 5`, `JWKS_DEADLINE_SECONDS = 15` and `JWKS_MAX_BYTES = 1024 * 1024`. Remove `PyJWKClient`, `http.client.InvalidURL` handling and the `urllib.request.Request(jwks_url)` pre-parse. Decide, per design §13, whether the transport stays in `jwt_util.py`. Verify:
   - the 7.1 tests pass;
   - `rg -n 'PyJWKClient|urlopen|build_opener|install_opener|_create_unverified_context|CERT_NONE|check_hostname' src/` finds only the `OpenerDirector` construction comment, if any;
   - no `except Exception` exists outside the CLI boundary;
   - `uv run ruff check .` passes with no new `noqa`.
+  - Outcome: the transport section is about 75 lines, so it stays in `jwt_util.py` (design §13); no packaging or mypy configuration change is needed.
 
 **Acceptance:** one HTTPS request at most, never redirected, bounded in time and size as documented, always closed, proxies honoured without weakening any check, every failure fixed text. Commit: `feat(jwt)!: fetch JWKS over a bounded HTTPS-only transport`.
 

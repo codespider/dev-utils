@@ -2,8 +2,11 @@ import http.client
 import ipaddress
 import json
 import os
+import ssl
 import sys
+import time
 import traceback
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import UTC, datetime
@@ -12,7 +15,6 @@ from typing import Any, Final, NoReturn, TextIO
 import click
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
-from jwt import PyJWKClient
 from jwt import exceptions as jwt_errors
 
 # Keys that we will render in a more human-friendly way
@@ -47,6 +49,15 @@ MSG_JWKS_UNREACHABLE = (
     "Could not retrieve the JWKS from the --jwks URL "
     "(connection failed, timed out or returned an HTTP error)"
 )
+MSG_JWKS_TIMEOUT = "Could not retrieve the JWKS: the request timed out"
+MSG_JWKS_TLS = (
+    "Could not retrieve the JWKS: the server's TLS certificate could not be verified"
+)
+MSG_JWKS_REDIRECT = (
+    "Could not retrieve the JWKS: the --jwks URL responded with a redirect, "
+    "which is not followed; use the final HTTPS URL"
+)
+MSG_JWKS_TOO_LARGE = "Could not retrieve the JWKS: the response exceeds the 1 MiB limit"
 MSG_JWKS_NOT_JSON = "The JWKS response is not valid JSON"
 MSG_JWKS_KEY_SET = "The JWKS response does not contain a usable key set"
 MSG_JWKS_NO_KEY = (
@@ -166,6 +177,15 @@ _KEY_TYPES: Final[dict[str, str]] = {"RS": "RSA", "PS": "RSA", "ES": "EC"}
 
 _MIN_RSA_BITS = 2048
 
+#: JWKS retrieval limits (D10). The timeout applies to each blocking socket
+#: operation. The deadline is checked once the response headers have arrived
+#: and before every body read; it does not interrupt DNS resolution, header
+#: reception or a read already in progress (see the README).
+JWKS_TIMEOUT_SECONDS: Final = 5
+JWKS_DEADLINE_SECONDS: Final = 15
+JWKS_MAX_BYTES: Final = 1024 * 1024
+_READ_SIZE = 64 * 1024
+
 
 def verify_with_jwks(
     token: str,
@@ -213,17 +233,75 @@ def _check_header_for_jwks(token: str) -> tuple[dict[str, Any], str, str]:
 
 
 def _fetch_jwks(jwks_url: str) -> Any:
-    """Retrieve the JWKS document, mapping failures to fixed messages."""
+    """Make the single, bounded HTTPS request for the JWKS and parse it.
+
+    The opener is built from an explicit handler list, so only https can be
+    opened (UnknownHandler refuses anything else), no redirect handler exists
+    (a 3xx becomes an HTTPError), and certificates and host names are always
+    verified. ProxyHandler keeps HTTPS_PROXY/NO_PROXY working: an https
+    request is always tunnelled with CONNECT and verified against the --jwks
+    host. The opener is never installed globally.
+    """
+    deadline = time.monotonic() + JWKS_DEADLINE_SECONDS
+    opener = urllib.request.OpenerDirector()
+    for handler in (
+        urllib.request.ProxyHandler(),
+        urllib.request.UnknownHandler(),
+        urllib.request.HTTPSHandler(context=ssl.create_default_context()),
+        urllib.request.HTTPDefaultErrorHandler(),
+        urllib.request.HTTPErrorProcessor(),
+    ):
+        opener.add_handler(handler)
+    request = urllib.request.Request(jwks_url, headers={"Accept": "application/json"})
     try:
-        return PyJWKClient(jwks_url, cache_jwk_set=False).fetch_data()
-    except jwt_errors.PyJWKClientConnectionError as exc:
+        with opener.open(request, timeout=JWKS_TIMEOUT_SECONDS) as response:
+            if response.status != 200:
+                raise JwtDecodeError(MSG_JWKS_UNREACHABLE)
+            body = _read_limited(response, deadline)
+    except urllib.error.HTTPError as exc:
+        exc.close()  # it holds the connection
+        if 300 <= exc.code < 400:
+            raise JwtDecodeError(MSG_JWKS_REDIRECT) from exc
         raise JwtDecodeError(MSG_JWKS_UNREACHABLE) from exc
-    except jwt_errors.PyJWKClientError as exc:  # the body is not a JSON object
-        raise JwtDecodeError(MSG_JWKS_KEY_SET) from exc
-    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
+    except urllib.error.URLError as exc:
+        raise JwtDecodeError(_connection_failure(exc.reason)) from exc
+    except (OSError, http.client.HTTPException) as exc:
+        raise JwtDecodeError(_connection_failure(exc)) from exc
+    try:
+        return json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+        # ValueError includes JSONDecodeError and the integer-digit limit;
+        # RecursionError comes from deeply nested arrays or objects.
         raise JwtDecodeError(MSG_JWKS_NOT_JSON) from exc
-    except (http.client.HTTPException, OSError) as exc:
-        raise JwtDecodeError(MSG_JWKS_UNREACHABLE) from exc
+
+
+def _read_limited(response: http.client.HTTPResponse, deadline: float) -> bytes:
+    """Read at most JWKS_MAX_BYTES, starting no read after the deadline."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        if time.monotonic() > deadline:
+            raise JwtDecodeError(MSG_JWKS_TIMEOUT)
+        if not chunks and (response.length or 0) > JWKS_MAX_BYTES:
+            raise JwtDecodeError(MSG_JWKS_TOO_LARGE)  # declared size
+        chunk = response.read1(_READ_SIZE)
+        if not chunk:
+            if response.length:  # the connection closed before Content-Length
+                raise http.client.IncompleteRead(b"", response.length)
+            return b"".join(chunks)
+        total += len(chunk)
+        if total > JWKS_MAX_BYTES:
+            raise JwtDecodeError(MSG_JWKS_TOO_LARGE)
+        chunks.append(chunk)
+
+
+def _connection_failure(reason: object) -> str:
+    """Classify a transport failure by exception type, never by its text."""
+    if isinstance(reason, TimeoutError):
+        return MSG_JWKS_TIMEOUT
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return MSG_JWKS_TLS
+    return MSG_JWKS_UNREACHABLE
 
 
 def _is_signing_key(member: dict[str, Any]) -> bool:
