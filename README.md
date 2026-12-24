@@ -546,6 +546,6 @@ uv is pinned in the workflows together with the SHA-256 checksums of its
 release archives. Update the version and checksums together, in both
 workflow files.
 
-Repository settings, enabled by the maintainer: *Dependency graph*,
-*Dependabot alerts* and *Dependabot security updates*, and `CI result` as a
-required status check for `main`.
+Recommended repository settings include Dependency graph,
+Dependabot alerts, Dependabot security updates and
+`CI result` as a required status check for `main`.
