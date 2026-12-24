@@ -177,6 +177,9 @@ _KEY_TYPES: Final[dict[str, str]] = {"RS": "RSA", "PS": "RSA", "ES": "EC"}
 
 _MIN_RSA_BITS = 2048
 
+#: The only ``key_ops`` values allowed alongside ``verify`` (RFC 7517 4.3).
+_SIGNATURE_OPS: Final = frozenset({"sign", "verify"})
+
 #: JWKS retrieval limits (D10). The timeout applies to each blocking socket
 #: operation. The deadline is checked once the response headers have arrived
 #: and before every body read; it does not interrupt DNS resolution, header
@@ -308,7 +311,10 @@ def _is_signing_key(member: dict[str, Any]) -> bool:
     """Classify a JWK's optional ``use`` and ``key_ops`` (RFC 7517 4.2-4.3).
 
     Returns whether the key may verify signatures. Malformed or contradictory
-    metadata raises, because the key's intended role is then unknown.
+    metadata raises, because the key's intended role is then unknown. A key
+    whose ``key_ops`` include ``verify`` must be single-purpose: only
+    ``sign`` and ``verify`` may appear, with or without ``use`` (RFC 7517
+    4.3 says unrelated operations should not be combined).
     """
     by_use: bool | None = None
     if "use" in member:
@@ -326,6 +332,8 @@ def _is_signing_key(member: dict[str, Any]) -> bool:
         ):
             raise JwtDecodeError(MSG_KEY_USAGE)
         by_ops = "verify" in ops
+        if by_ops and not _SIGNATURE_OPS.issuperset(ops):
+            raise JwtDecodeError(MSG_KEY_USAGE)
     if by_use is not None and by_ops is not None and by_use != by_ops:
         raise JwtDecodeError(MSG_KEY_USAGE)
     return next((v for v in (by_use, by_ops) if v is not None), True)

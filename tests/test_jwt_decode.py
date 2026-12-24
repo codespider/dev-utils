@@ -1708,9 +1708,19 @@ def test_non_signing_key_is_not_used(
         {"key_ops": ["verify"]},
         {"use": "sig", "key_ops": ["verify"]},
         {"key_ops": ["sign", "verify"]},
+        {"use": "sig", "key_ops": ["sign", "verify"]},
+        {"use": "sig", "key_ops": ["verify", "sign"]},
         {},
     ],
-    ids=["use-sig", "key-ops-verify", "both", "sign-and-verify", "neither"],
+    ids=[
+        "use-sig",
+        "key-ops-verify",
+        "both",
+        "sign-and-verify",
+        "sig-with-sign-and-verify",
+        "sig-with-verify-and-sign",
+        "neither",
+    ],
 )
 def test_valid_key_usage_metadata(
     keys: KeyPair, jwks: dict[str, Any], members: dict[str, Any]
@@ -1757,6 +1767,97 @@ def test_malformed_or_conflicting_key_usage_is_rejected(
     ]
     result = verify(keys.sign(valid_claims()), "--aud", "a")
     assert result.stderr == KEY_USAGE
+    assert_expected_failure(result)
+
+
+#: RFC 7517 section 4.3 operations unrelated to signatures, plus an
+#: unregistered value, which cannot widen a verification key's purpose.
+NON_SIGNATURE_OPS = (
+    "encrypt",
+    "decrypt",
+    "wrapKey",
+    "unwrapKey",
+    "deriveKey",
+    "deriveBits",
+    "x-custom",
+)
+
+
+@pytest.mark.parametrize("use", ["sig", None], ids=["use-sig", "no-use"])
+@pytest.mark.parametrize(
+    "key_ops",
+    [
+        *(["verify", op] for op in NON_SIGNATURE_OPS),
+        ["encrypt", "verify"],
+        ["sign", "verify", "decrypt"],
+        ["verify", "encrypt", "decrypt", "wrapKey", "unwrapKey"],
+    ],
+    ids=[
+        *(f"verify-{op}" for op in NON_SIGNATURE_OPS),
+        "encrypt-first",
+        "sign-verify-decrypt",
+        "all-encryption-ops",
+    ],
+)
+def test_mixed_purpose_key_operations_are_rejected(
+    keys: KeyPair, jwks: dict[str, Any], use: str | None, key_ops: list[str]
+) -> None:
+    members: dict[str, Any] = {"key_ops": key_ops}
+    if use is not None:
+        members["use"] = use
+    jwks["keys"] = [_with(keys.jwk, drop=("use", "key_ops"), **members)]
+    result = verify(keys.sign(valid_claims()), "--aud", "a")
+    assert result.stderr == KEY_USAGE
+    assert_expected_failure(result)
+
+
+def test_mixed_purpose_key_fails_closed_beside_a_valid_key(
+    keys: KeyPair, other_keys: KeyPair, jwks: dict[str, Any]
+) -> None:
+    jwks["keys"] = [
+        keys.jwk,
+        _with(other_keys.jwk, use="sig", key_ops=["verify", "encrypt"]),
+    ]
+    result = verify(keys.sign(valid_claims()), "--aud", "a")
+    assert result.stderr == KEY_USAGE
+    assert_expected_failure(result)
+
+
+@pytest.mark.parametrize(
+    "unrelated",
+    [
+        {"use": "sig", "key_ops": ["verify", "encrypt"]},
+        {"key_ops": ["verify", "decrypt"]},
+        {"key_ops": ["encrypt", "sign"]},
+    ],
+    ids=["sig-verify-encrypt", "verify-decrypt", "encrypt-sign"],
+)
+def test_mixed_purpose_unrelated_key_does_not_block(
+    keys: KeyPair,
+    other_keys: KeyPair,
+    jwks: dict[str, Any],
+    unrelated: dict[str, Any],
+) -> None:
+    jwks["keys"] = [
+        _with(other_keys.jwk, drop=("use", "key_ops"), kid="other", **unrelated),
+        keys.jwk,
+    ]
+    result = verify(keys.sign(valid_claims()), "--aud", "a")
+    assert result.exit_code == 0, result
+    assert result.stderr == ""
+
+
+@pytest.mark.parametrize(
+    "key_ops",
+    [["encrypt", "sign"], ["decrypt", "wrapKey"]],
+    ids=["encrypt-sign", "decrypt-wrap"],
+)
+def test_key_without_verify_operation_is_ignored(
+    keys: KeyPair, jwks: dict[str, Any], key_ops: list[str]
+) -> None:
+    jwks["keys"] = [_with(keys.jwk, drop=("use",), key_ops=key_ops)]
+    result = verify(keys.sign(valid_claims()), "--aud", "a")
+    assert result.stderr == JWKS_NO_KEY
     assert_expected_failure(result)
 
 
