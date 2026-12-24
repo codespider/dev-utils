@@ -2275,6 +2275,220 @@ def test_unknown_critical_header_cannot_be_inspected() -> None:
     assert_expected_failure(result, SENTINEL)
 
 
+# ---- confidentiality across every failure category (design section 10) ---------
+
+Q = "q-s3cret-41b7"  # a URL query value, e.g. an access token
+LOC = "loc-s3cret-9d2e"  # a redirect target
+BODY = "body-s3cret-c03f"  # response content
+CLAIM = "claim-s3cret-5a61"  # a decoded claim value
+AUD = "aud-s3cret-77e0"
+ISS = "https://iss-s3cret-2b9c.invalid"
+SECRET_URL = f"{JWKS_URL}?access_token={Q}"
+
+
+def _chain(error: BaseException) -> BaseException:
+    """Give ``error`` a cause whose message is a sentinel, as libraries do."""
+    error.__cause__ = RuntimeError(f"underlying {SENTINEL}")
+    return error
+
+
+def _confidentiality_cases(keys: KeyPair, short_keys: KeyPair) -> list[Any]:
+    body = f"<html>{BODY}</html>".encode()
+    signing = keys.jwk
+    return [
+        (
+            "connection",
+            Reply(connect_error=_chain(ConnectionRefusedError(SENTINEL))),
+            None,
+        ),
+        ("timeout", Reply(connect_error=_chain(TimeoutError(SENTINEL))), None),
+        (
+            "tls",
+            Reply(connect_error=_chain(ssl.SSLCertVerificationError(SENTINEL))),
+            None,
+        ),
+        ("read", Reply(read_error=_chain(ConnectionResetError(SENTINEL))), None),
+        ("http-status", Reply(http_response(body, status=500)), None),
+        (
+            "redirect",
+            Reply(
+                http_response(
+                    body,
+                    status=302,
+                    headers={"Location": f"https://{LOC}.invalid/?{Q}"},
+                )
+            ),
+            None,
+        ),
+        (
+            "oversized",
+            Reply(http_response(body + b" " * MIB, content_length=None)),
+            None,
+        ),
+        ("not-json", Reply(http_response(body)), None),
+        ("key-set", None, {"keys": BODY}),
+        ("no-key", None, {"keys": [_with(signing, kid=BODY)]}),
+        ("ambiguous", None, {"keys": [signing, _with(signing, x=BODY)]}),
+        ("mismatch", None, {"keys": [_with(signing, alg="ES256", x=BODY)]}),
+        ("key-usage", None, {"keys": [_with(signing, use=[BODY])]}),
+        (
+            "unloadable-key",
+            None,
+            {"keys": [{"kid": "k1", "kty": "RSA", "n": BODY, "e": BODY}]},
+        ),
+        ("short-key", None, {"keys": [_with(short_keys.jwk, x=BODY)]}),
+    ]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "connection",
+        "timeout",
+        "tls",
+        "read",
+        "http-status",
+        "redirect",
+        "oversized",
+        "not-json",
+        "key-set",
+        "no-key",
+        "ambiguous",
+        "mismatch",
+        "key-usage",
+        "unloadable-key",
+        "short-key",
+    ],
+)
+def test_retrieval_and_selection_failures_disclose_nothing(
+    keys: KeyPair, short_keys: KeyPair, https: FakeNetwork, case: str
+) -> None:
+    (reply, document) = {
+        name: (reply, document)
+        for name, reply, document in _confidentiality_cases(keys, short_keys)
+    }[case]
+    if reply is not None:
+        https.serve(reply)
+    else:
+        https.serve_json(document)
+    signer = short_keys if case == "short-key" else keys
+    token = signer.sign(valid_claims(sub=CLAIM, aud=AUD, iss=ISS))
+    result = run("--verify", "--jwks", SECRET_URL, "--aud", AUD, "--iss", ISS, token)
+    assert result.stdout == ""
+    assert_expected_failure(result)
+    secrets = (SENTINEL, SECRET_URL, Q, LOC, BODY, CLAIM, AUD, ISS, keys.jwk["n"])
+    assert_no_leak(result, *secrets, token, *token.split("."))
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (_chain(jwt.InvalidKeyError(SENTINEL)), JWKS_KEY_SET),
+        (_chain(ValueError(SENTINEL)), JWKS_KEY_SET),
+        (_chain(TypeError(SENTINEL)), JWKS_KEY_SET),
+    ],
+    ids=lambda v: type(v).__name__ if isinstance(v, BaseException) else "",
+)
+def test_chained_key_loading_errors_disclose_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+    keys: KeyPair,
+    jwks: dict[str, Any],
+    error: BaseException,
+    expected: str,
+) -> None:
+    def raiser(*args: object, **kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(jwt, "PyJWK", raiser)
+    result = run("--verify", "--jwks", SECRET_URL, keys.sign(valid_claims()))
+    assert result.stderr == expected
+    assert_no_leak(result, SENTINEL, Q)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        _chain(json.JSONDecodeError(SENTINEL, SENTINEL, 0)),
+        _chain(RecursionError(SENTINEL)),
+    ],
+    ids=lambda v: type(v).__name__,
+)
+def test_chained_parsing_errors_disclose_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+    keys: KeyPair,
+    jwks: dict[str, Any],
+    error: BaseException,
+) -> None:
+    def raiser(*args: object, **kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(jwt_util, "json", types.SimpleNamespace(loads=raiser))
+    result = run("--verify", "--jwks", SECRET_URL, keys.sign(valid_claims()))
+    assert result.stderr == JWKS_NOT_JSON
+    assert_no_leak(result, SENTINEL, Q)
+
+
+@pytest.mark.parametrize(
+    ("claims", "extra"),
+    [
+        (valid_claims(sub=CLAIM, exp=int(time.time()) - 600), ["--aud", "a"]),
+        (valid_claims(sub=CLAIM, aud=CLAIM), ["--aud", AUD]),
+        (valid_claims(sub=CLAIM, iss=CLAIM), ["--aud", "a", "--iss", ISS]),
+        (valid_claims(sub=CLAIM, nbf=int(time.time()) + 600), ["--aud", "a"]),
+    ],
+    ids=["expired", "wrong-aud", "wrong-iss", "not-yet-valid"],
+)
+def test_claim_failures_disclose_no_claims_or_option_values(
+    keys: KeyPair, jwks: dict[str, Any], claims: dict[str, Any], extra: list[str]
+) -> None:
+    token = keys.sign(claims)
+    result = run("--verify", "--jwks", SECRET_URL, *extra, token)
+    assert_expected_failure(result)
+    assert_no_leak(result, CLAIM, AUD, ISS, Q, token, *token.split("."))
+
+
+def test_rejected_headers_disclose_nothing(https: FakeNetwork) -> None:
+    for header in ({"alg": "HS256", "kid": CLAIM}, {"alg": "RS256", "x": CLAIM}):
+        token = raw_token(header, valid_claims(sub=CLAIM))
+        result = run("--verify", "--jwks", SECRET_URL, "--aud", AUD, token)
+        assert_expected_failure(result)
+        assert_no_leak(result, CLAIM, AUD, Q, token)
+    assert https.connections == []
+
+
+def test_debug_mode_shows_the_underlying_transport_error(
+    keys: KeyPair, https: FakeNetwork
+) -> None:
+    https.serve(Reply(connect_error=ConnectionRefusedError("refused")))
+    result = run(
+        "--verify",
+        "--jwks",
+        JWKS_URL,
+        keys.sign(valid_claims()),
+        env={"JWT_DECODE_DEBUG": "1"},
+    )
+    assert result.exit_code == 1
+    assert "Traceback" in result.stderr
+    assert "ConnectionRefusedError" in result.stderr
+    assert result.stderr.endswith(JWKS_UNREACHABLE)
+
+
+def test_debug_mode_shows_the_underlying_selection_error(
+    keys: KeyPair, jwks: dict[str, Any]
+) -> None:
+    jwks["keys"] = [{"kid": "k1", "kty": "RSA", "n": "AA", "e": "AQAB"}]
+    result = run(
+        "--verify",
+        "--jwks",
+        JWKS_URL,
+        keys.sign(valid_claims()),
+        env={"JWT_DECODE_DEBUG": "1"},
+    )
+    assert "Traceback" in result.stderr
+    assert "jwt.exceptions.InvalidKeyError" in result.stderr
+    assert result.stderr.endswith(JWKS_KEY_SET)
+
+
 # ---- unexpected errors and debug diagnostics --------------------------------
 
 

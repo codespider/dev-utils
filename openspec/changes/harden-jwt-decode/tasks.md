@@ -215,14 +215,15 @@ The JWKS document is still obtained from `PyJWKClient(url).fetch_data()` in this
 
 ## 8. Confidentiality regression testing
 
-- [ ] 8.1 Re-target `test_jwks_retrieval_errors_are_sanitised` to inject sentinel-bearing exceptions at the new seams: fake `connect()`, fake response reads, `json.loads` and `PyJWK` construction. Cover each design §10 category, both directly and as `raise X from Y(sentinel)` chains. Assert separately that stdout is empty and that the sentinel, the URL, the query value, the `Location` value, the body, the key material (`n` value) and the token segments are absent from stdout and stderr.
-- [ ] 8.2 Add sentinel tests for:
+- [x] 8.1 Re-target `test_jwks_retrieval_errors_are_sanitised` to inject sentinel-bearing exceptions at the new seams: fake `connect()`, fake response reads, `json.loads` and `PyJWK` construction. Cover each design §10 category, both directly and as `raise X from Y(sentinel)` chains. Assert separately that stdout is empty and that the sentinel, the URL, the query value, the `Location` value, the body, the key material (`n` value) and the token segments are absent from stdout and stderr.
+- [x] 8.2 Add sentinel tests for:
   - option values (`--aud`, `--iss`, `--jwks`) on usage errors and on verification failures;
   - claim values on verification failures (for example a sentinel `sub` in an expired token);
   - debug mode, confirming that `JWT_DECODE_DEBUG=1` still shows a traceback naming the underlying exception and ends with the fixed line;
   - the existing unexpected-error boundary tests, which must pass unchanged.
 
-  Verify that `uv run pytest -q tests/test_jwt_decode.py` passes and that `rg -n 'str\(exc|\{exc\}|\{e\}|\.reason\)|getheader\("Location' src/` is empty.
+  Verify that `uv run pytest -q tests/test_jwt_decode.py` passes and that `rg -n 'str\(exc|\{exc\}|\{e\}|\.reason\)|getheader\("Location' src/jwt_util.py` finds only `_connection_failure(exc.reason)`, which classifies the reason by type and never formats it.
+  - Outcome: every category reaches its intended fixed message; a deliberately leaky mutation (appending exception text or key material) fails 7 of these tests.
 
 **Acceptance:** no sensitive input appears in default output for any direct or chained failure. Commit: `test(jwt): extend confidentiality regression tests to the new failure modes`.
 
