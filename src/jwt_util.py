@@ -80,6 +80,12 @@ MSG_CONFLICTING_FLAGS = (
     "--verify and --no-verify cannot be used together. Use --verify --jwks URL "
     "to verify, or --no-verify (the default) to inspect."
 )
+MSG_EXTRA_ARGUMENTS = (
+    "Got unexpected extra arguments (not shown). Pass at most one TOKEN "
+    "argument, or use --file or standard input."
+)
+MSG_NO_SUCH_OPTION = "No such option (not shown)."
+MSG_CANNOT_OPEN = "cannot open the file: {}"
 MSG_UNEXPECTED = (
     "Unexpected internal error ({}). Set " + DEBUG_ENV + "=1 to show a "
     "traceback, which may include sensitive data."
@@ -488,12 +494,52 @@ def _check_options(
         _validate_jwks_url(jwks)
 
 
-@click.command(context_settings={"help_option_names": ["-h", "--help"]})
+class _TokenFile(click.File):
+    """``click.File`` whose open errors give the reason but never the path."""
+
+    def convert(self, value: Any, param: click.Parameter | None, ctx: Any) -> Any:
+        try:
+            return super().convert(value, param, ctx)
+        except click.BadParameter as exc:
+            # Click formats the path into its message; it chains the OSError.
+            cause = exc.__context__
+            reason = getattr(cause, "strerror", None) or "unknown error"
+            raise click.BadParameter(
+                MSG_CANNOT_OPEN.format(reason), ctx, param
+            ) from None
+
+
+class _Command(click.Command):
+    """A command whose parse-time usage errors never echo argument values.
+
+    Click reports these before the command body runs, so they cannot be
+    handled there. Extra arguments are allowed by the context settings and
+    rejected here with a fixed message; an unknown option keeps only Click's
+    suggestions, which are always existing option names. Other parse-time
+    errors already contain option names only.
+    """
+
+    def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
+        try:
+            rest = super().parse_args(ctx, args)
+        except click.NoSuchOption as exc:
+            raise click.NoSuchOption(
+                "", MSG_NO_SUCH_OPTION, exc.possibilities, ctx
+            ) from None
+        if ctx.args and not ctx.resilient_parsing:
+            raise click.UsageError(MSG_EXTRA_ARGUMENTS, ctx)
+        return rest
+
+
+@click.command(
+    cls=_Command,
+    context_settings={"help_option_names": ["-h", "--help"], "allow_extra_args": True},
+)
 @click.argument("token", required=False)
 @click.option(
     "--file",
     "token_file",
-    type=click.File("r"),
+    type=_TokenFile("r"),
     help="Read token from file instead of argument or stdin",
 )
 @click.option(

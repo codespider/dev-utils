@@ -827,6 +827,197 @@ def test_blank_option_values_are_usage_errors(
     assert https.connections == []
 
 
+# ---- parse-time usage errors never echo values --------------------------------
+
+EXTRA_ARGUMENTS = (
+    "Error: Got unexpected extra arguments (not shown). Pass at most one TOKEN "
+    "argument, or use --file or standard input.\n"
+)
+NO_SUCH_OPTION = "Error: No such option (not shown)."
+CANNOT_OPEN = "Error: Invalid value for '--file': cannot open the file: "
+
+
+def assert_parse_error(result: Result, *secrets: str) -> None:
+    """Exit 2 and no secret in stdout or stderr, each checked on its own."""
+    assert_usage_error(result, *secrets)
+    for secret in secrets:
+        assert secret not in result.stdout
+    assert result.stderr.count("Error:") == 1, result.stderr
+
+
+def _sentinel_token() -> str:
+    return unsigned({"sub": SENTINEL})
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["TOKEN", SENTINEL],
+        [SENTINEL, f"{SENTINEL}-second"],
+        ["TOKEN", SENTINEL, f"{SENTINEL}-third"],
+        ["--raw", "TOKEN", SENTINEL],
+        ["TOKEN", "--raw", SENTINEL],
+        ["--verify", "--jwks", JWKS_URL, "TOKEN", SENTINEL],
+        ["--aud", "my", SENTINEL, "TOKEN"],
+        ["--", "TOKEN", f"--{SENTINEL}"],
+    ],
+    ids=[
+        "after-token",
+        "two-sentinels",
+        "three-arguments",
+        "after-option",
+        "between-options",
+        "with-verify",
+        "unquoted-option-value",
+        "after-double-dash",
+    ],
+)
+def test_extra_arguments_are_not_echoed(https: FakeNetwork, args: list[str]) -> None:
+    token = _sentinel_token()
+    stdin = RecordingStdin(token.encode())
+    result = run(*(token if a == "TOKEN" else a for a in args), input=stdin)
+    assert_parse_error(result, SENTINEL, token)
+    assert result.stderr.endswith(EXTRA_ARGUMENTS)
+    assert not stdin.consumed
+    assert https.connections == []
+
+
+def test_extra_arguments_are_not_echoed_in_debug_mode() -> None:
+    plain = run(_sentinel_token(), SENTINEL)
+    debug = run(_sentinel_token(), SENTINEL, env={jwt_util.DEBUG_ENV: "1"})
+    assert_parse_error(debug, SENTINEL)
+    assert (debug.stdout, debug.stderr) == (plain.stdout, plain.stderr)
+
+
+def _unopenable(tmp_path: Path, kind: str) -> tuple[Path, str]:
+    """A ``--file`` path containing the sentinel and the expected reason."""
+    if kind == "missing":
+        return tmp_path / f"{SENTINEL}.jwt", "No such file or directory"
+    if kind == "missing-directory":
+        return tmp_path / SENTINEL / "token.jwt", "No such file or directory"
+    if kind == "directory":
+        (tmp_path / SENTINEL).mkdir()
+        return tmp_path / SENTINEL, "Is a directory"
+    if kind == "unreadable":
+        path = tmp_path / f"{SENTINEL}.jwt"
+        path.write_text(_sentinel_token())
+        path.chmod(0)
+        return path, "Permission denied"
+    assert kind == "name-too-long"
+    return tmp_path / f"{SENTINEL}{'x' * 300}", "File name too long"
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["missing", "missing-directory", "directory", "unreadable", "name-too-long"],
+)
+def test_unopenable_file_path_is_not_echoed(
+    tmp_path: Path, https: FakeNetwork, kind: str
+) -> None:
+    path, reason = _unopenable(tmp_path, kind)
+    result = run("--file", str(path))
+    assert_parse_error(result, SENTINEL, str(path), path.name)
+    assert result.stderr.endswith(f"{CANNOT_OPEN}{reason}\n")
+    assert https.connections == []
+
+
+def test_unopenable_file_with_verify_is_not_echoed(
+    tmp_path: Path, https: FakeNetwork
+) -> None:
+    path = tmp_path / f"{SENTINEL}.jwt"
+    result = run("--verify", "--jwks", JWKS_URL, "--file", str(path))
+    assert_parse_error(result, SENTINEL, str(path))
+    assert result.stderr.endswith(f"{CANNOT_OPEN}No such file or directory\n")
+    assert https.connections == []
+
+
+@pytest.mark.parametrize(
+    ("args", "suggestion"),
+    [
+        ([f"--{SENTINEL}"], ""),
+        ([f"-{SENTINEL}"], ""),
+        ([f"--{SENTINEL}=value", "TOKEN"], ""),
+        ([f"--jwk=https://user:{SENTINEL}@idp.example.invalid/"], "--jwks"),
+        (["--verify", "--jwks", JWKS_URL, f"--audience={SENTINEL}"], "--aud"),
+        (["TOKEN", f"-x{SENTINEL}"], ""),
+        ([f"-{SENTINEL}", "TOKEN"], ""),
+    ],
+    ids=[
+        "long",
+        "short",
+        "long-with-value",
+        "typo-with-credentials",
+        "typo-with-value",
+        "short-after-token",
+        "token-like-option",
+    ],
+)
+def test_unknown_options_are_not_echoed(
+    https: FakeNetwork, args: list[str], suggestion: str
+) -> None:
+    token = _sentinel_token()
+    result = run(*(token if a == "TOKEN" else a for a in args))
+    assert_parse_error(result, SENTINEL, token)
+    message = result.stderr.splitlines()[-1]
+    assert message.startswith(NO_SUCH_OPTION), message
+    assert suggestion in message
+    assert https.connections == []
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (
+            [f"--verify={SENTINEL}", "TOKEN"],
+            "Error: Option '--verify' does not take a value.\n",
+        ),
+        (
+            ["TOKEN", f"--raw={SENTINEL}"],
+            "Error: Option '--raw' does not take a value.\n",
+        ),
+        (
+            [f"--no-verify={SENTINEL}"],
+            "Error: Option '--no-verify' does not take a value.\n",
+        ),
+        (["TOKEN", "--aud"], "Error: Option '--aud' requires an argument.\n"),
+        (
+            ["--verify", "TOKEN", "--jwks"],
+            "Error: Option '--jwks' requires an argument.\n",
+        ),
+    ],
+    ids=["verify-value", "raw-value", "no-verify-value", "aud-missing", "jwks-missing"],
+)
+def test_option_misuse_names_only_the_option(
+    https: FakeNetwork, args: list[str], message: str
+) -> None:
+    token = _sentinel_token()
+    result = run(*(token if a == "TOKEN" else a for a in args))
+    assert_parse_error(result, SENTINEL, token)
+    assert result.stderr.endswith(message)
+    assert https.connections == []
+
+
+def test_successful_invocations_are_unchanged_by_parsing(tmp_path: Path) -> None:
+    token = unsigned({"sub": "parsed"})
+    path = tmp_path / "token.jwt"
+    path.write_text(token)
+    expected = run(token)
+    assert expected.exit_code == 0, expected
+    for args, stdin in (
+        (["--", token], None),
+        (["--raw", "--pretty-time", token], None),
+        (["--file", str(path)], None),
+        (["--file", "-"], token),
+        ([], token),
+    ):
+        result = run(*args, input=stdin)
+        assert (result.exit_code, result.stdout, result.stderr) == (
+            0,
+            expected.stdout,
+            WARNING_LINE,
+        ), args
+
+
 def test_issuer_prefix_does_not_match(keys: KeyPair, jwks: dict[str, Any]) -> None:
     token = keys.sign(valid_claims())
     result = run(
