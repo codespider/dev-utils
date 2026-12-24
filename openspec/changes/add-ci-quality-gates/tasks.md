@@ -41,7 +41,7 @@ Conventions:
 
 ## 7. Dependabot
 
-- [ ] 7.1 Create `.github/dependabot.yml` as in design.md section 10. Verify: `uvx check-jsonschema --builtin-schema vendor.dependabot .github/dependabot.yml` exits 0, and there is no auto-merge or added permission. Commit as `ci: configure weekly dependency updates`.
+- [x] 7.1 Create `.github/dependabot.yml` as in design.md section 10. Verify: `uvx check-jsonschema --builtin-schema vendor.dependabot .github/dependabot.yml` exits 0, and there is no auto-merge or added permission. Commit as `ci: configure weekly dependency updates`.
 
 ## 8. Documentation
 

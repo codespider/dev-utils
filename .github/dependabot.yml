@@ -1,0 +1,42 @@
+# Weekly, grouped version updates. Nothing is merged automatically; every
+# update pull request runs the normal CI checks (and the dependency audit
+# when uv.lock changes). The cooldown applies to version updates only:
+# Dependabot security updates are never delayed by it.
+
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Kolkata
+    cooldown:
+      default-days: 7
+    versioning-strategy: increase-if-necessary
+    open-pull-requests-limit: 3
+    groups:
+      # Minor and patch updates together; major updates get their own PRs.
+      python-dependencies:
+        applies-to: version-updates
+        update-types: [minor, patch]
+    commit-message:
+      prefix: deps
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Kolkata
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    groups:
+      github-actions:
+        applies-to: version-updates
+        update-types: [minor, patch]
+    commit-message:
+      prefix: ci
