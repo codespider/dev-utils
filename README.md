@@ -2,41 +2,136 @@
 Developer Utility scripts and tools
 
 ## JWT decoder (CLI)
-Inspect JWTs quickly from the terminal.
+Inspect JWTs from the terminal, and optionally verify them against a JWKS.
 
 - Install with pipx (from Git):
   ```bash
   pipx install --python "$(uv python find 3.13)" "git+https://github.com/codespider/dev-utils.git@main"
   ```
 
-- Usage:
+**Inspection (default).** `jwt-decode` decodes and prints the header and
+payload without checking the signature, expiry, audience or issuer, and
+without any network access. Expired and unsigned tokens are shown. Every
+successful inspection ends with this line on standard error:
+
+```text
+WARNING: Signature not verified. Do not trust these claims.
+```
+
+**Verification (`--verify --jwks URL`).** The token is accepted only if its
+signature verifies with a key from the JWKS at the HTTPS URL you give, and
+its `exp`, `nbf` and `iat` (when present), `aud` and `iss` claims pass. Only
+then is it printed, without the warning. Any failure prints an error and
+never falls back to inspection.
+
+| | Inspection | Verification |
+|---|---|---|
+| Network | Never | One HTTPS request to `--jwks` |
+| Signature, `exp`/`nbf`/`iat` | Not checked | Checked |
+| `aud`, `iss` | Not checked | Checked against `--aud` and `--iss` |
+| Unsigned or expired tokens | Shown | Rejected |
+| Standard output | Header and payload | Same rendering |
+| Standard error on success | The warning line | Empty |
+| `--jwks`, `--aud`, `--iss` | Not allowed (usage error) | Allowed |
+
+- Usage (values in `<angle brackets>` are placeholders):
   ```bash
-  jwt-decode "<jwt>"
+  # Inspect, reading the token from standard input or a file
+  printf '%s' "$TOKEN" | jwt-decode
   jwt-decode --file token.jwt
-  # verify (optional)
-  jwt-decode --verify --jwks https://www.googleapis.com/oauth2/v3/certs --aud <aud> --iss https://accounts.google.com
+  jwt-decode --raw --file token.jwt        # raw epoch values, no ISO times
+
+  # Verify against a JWKS
+  printf '%s' "$TOKEN" | jwt-decode --verify \
+    --jwks https://<idp>.example.invalid/.well-known/jwks.json \
+    --aud <audience> \
+    --iss https://<idp>.example.invalid/ --iss https://<other-idp>.example.invalid/
   ```
 
-Note: pretty timestamps are shown by default. Use `--raw` to print raw epoch values.
+Pretty timestamps are shown by default; `--raw` prints raw epoch values.
+`--iss` may be repeated: the token's `iss` must equal one value exactly.
+`--verify` and `--no-verify` cannot be combined; `--no-verify` is the
+default. Empty `--jwks`, `--aud` and `--iss` values are rejected.
 
-**Sensitive tokens.** A token passed as an argument can end up in your shell
-history and is visible to other local users in process listings. For real
-credentials prefer `--file token.jwt` or standard input
-(`jwt-decode < token.jwt`).
+**Key requirements.** The token's `alg` must be RS256, RS384, RS512, ES256,
+ES384, ES512, PS256, PS384 or PS512 (`none`, HMAC and EdDSA are refused), and
+its header must have a `kid`. Both are checked before anything is fetched.
+`jku`, `x5u`, `jwk` and `x5c` header values are never used. The JWKS must
+contain exactly one signing key with that `kid`:
+
+- `use`, when present, must be `sig`; `key_ops`, when present, must be a list
+  of distinct strings that includes `verify`. Keys with other usages are
+  ignored; malformed or contradictory values are rejected. Keys without
+  these fields are accepted.
+- A key's `alg`, when present, must equal the token's `alg`, and its key
+  type must fit the algorithm. RSA keys must be at least 2048 bits.
+- Other keys in the set, including malformed ones, are ignored.
+
+**Network limits.** JWKS retrieval is deliberately strict:
+
+- HTTPS only, with certificate and host-name verification. `--jwks` must be
+  an absolute `https://` URL with a host and no user name, password or
+  fragment; anything else is rejected before any input is read.
+- Redirects are never followed. If your identity provider redirects, use the
+  final URL (`curl -sI <url>` shows it).
+- Exactly one request, with no retries.
+- Each blocking network operation (connect, TLS handshake, each read) times
+  out after 5 seconds.
+- A 15-second response deadline is checked once the response headers have
+  arrived and before every read of the body. It is not an end-to-end limit:
+  DNS resolution, slowly sent response headers, and the read in progress
+  when the deadline passes are not interrupted by it.
+- Responses larger than 1 MiB are rejected.
+- `HTTPS_PROXY` and `NO_PROXY` are honoured (on macOS, the system proxy
+  settings are used when no proxy environment variable is set). The connection is tunnelled
+  through the proxy and TLS is still verified against the `--jwks` host.
+
+**Security limitations.**
+
+- Inspection establishes nothing: not authenticity, validity or
+  authorisation.
+- Verification establishes the signature and the claims you configured,
+  nothing more. It does not mean the token is appropriate for any particular
+  application. `aud` and `iss` are required only when you pass `--aud` and
+  `--iss`, and `exp` is never required (it is checked when present).
+- The tool is meant for trusted JWKS endpoints that you choose. It is not a
+  service for fetching URLs on behalf of others.
+- A token passed as an argument can end up in your shell history and is
+  visible to other local users in process listings. Prefer standard input or
+  `--file` for real credentials.
+- Token input size is not limited (a future consideration).
 
 **Errors.** A failure prints one `Error: …` line with a fixed message. The
-tool never echoes the token, the `--jwks` URL, JWKS response content or
-library error text. To diagnose a problem, set `JWT_DECODE_DEBUG=1` to show
-the underlying traceback. Debug output may contain sensitive data (tokens,
-URLs with credentials), so do not share it unredacted.
+tool never echoes the token, claim values, option values, the `--jwks` URL,
+JWKS response content, key material or library error text. To diagnose a
+problem, set `JWT_DECODE_DEBUG=1` to show the underlying traceback. Debug
+output may contain sensitive data (tokens, URLs and query strings, response
+fragments), so do not share it unredacted.
 
 **Exit status.**
 
 | Status | Meaning |
 |---|---|
 | 0 | Token decoded (and verified, with `--verify`) |
-| 1 | Malformed token, unreadable input, JWKS retrieval failure, failed verification, or an unexpected internal error |
-| 2 | Usage error (no token input, `--file` cannot be opened, `--verify` without `--jwks`) |
+| 1 | Malformed token, unreadable input, rejected `--jwks` URL, JWKS retrieval failure, failed verification, or an unexpected internal error |
+| 2 | Usage error: no token input, `--file` cannot be opened, `--verify` without `--jwks`, `--verify` with `--no-verify`, `--jwks`/`--aud`/`--iss` without `--verify`, or an empty option value |
+
+**Changes in this version.**
+
+- Inspection prints the warning line above on standard error. Standard
+  output is unchanged.
+- `--jwks`, `--aud` and `--iss` without `--verify` are usage errors instead
+  of being silently ignored.
+- `--verify` and `--no-verify` together are a usage error.
+- `--jwks` must be an `https://` URL; `http`, `file` and similar URLs are
+  rejected.
+- Redirects from the JWKS endpoint are no longer followed.
+- Stricter key selection: duplicate signing `kid`s, mismatched `alg`, invalid
+  `use`/`key_ops` and RSA keys under 2048 bits are rejected, and tokens
+  without a `kid` fail before any request.
+- Tokens whose header has unknown critical parameters (`crit`) or a
+  non-string `kid` are rejected as `Error: Invalid token`, even for
+  inspection (PyJWT 2.15 behaviour).
 
 ## Git branch cleanup (CLI)
 `git-branch-cleanup` finds local branches whose remote branch was deleted after

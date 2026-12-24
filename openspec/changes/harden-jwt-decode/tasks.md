@@ -229,7 +229,7 @@ The JWKS document is still obtained from `PyJWKClient(url).fetch_data()` in this
 
 ## 9. Documentation
 
-- [ ] 9.1 Rewrite only the `## JWT decoder (CLI)` section of `README.md`. Keep the heading, so `test_existing_sections_preserved` passes. Cover:
+- [x] 9.1 Rewrite only the `## JWT decoder (CLI)` section of `README.md`. Keep the heading, so `test_existing_sections_preserved` passes. Cover:
   - one paragraph each on inspection and verification;
   - the inspection/verification table (design §4);
   - stdin-first examples with `<placeholder>` values only (`printf '%s' "$TOKEN" | jwt-decode`, `jwt-decode --file token.jwt`, HTTPS JWKS verification with `--aud`, repeated `--iss`);
@@ -247,7 +247,7 @@ The JWKS document is still obtained from `PyJWKClient(url).fetch_data()` in this
   - a short "Changes in this version" list of the compatibility changes, including both-flags rejection and unknown-`crit` tokens.
 
   Replace the Google example URL with an `example.invalid` placeholder.
-- [ ] 9.2 Verify:
+- [x] 9.2 Verify:
   - `uv run pytest -q tests/test_repo_docs.py` passes;
   - `git diff README.md` touches only the JWT section;
   - every documented command or flag exists in `jwt-decode --help`;
