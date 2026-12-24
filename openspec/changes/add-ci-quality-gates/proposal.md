@@ -14,7 +14,7 @@ Every quality gate in dev-utils (lockfile, Ruff, mypy, the default and packaging
 
 ## What Changes
 
-- **BREAKING:** the minimum supported Python becomes **3.14**. This changes `requires-python`, Ruff `target-version`, mypy `python_version`, the classifiers, the lockfile (re-locked with minimal churn) and the README installation and development text. Application code and the version (`0.1.0`) are unchanged.
+- **BREAKING:** the minimum supported Python becomes **3.14**. This changes `requires-python`, Ruff `target-version`, mypy `python_version`, the classifiers, the lockfile (re-locked with minimal churn) and the README installation and development text. Application behaviour and the version (`0.1.0`) are unchanged. The only source edit is required by `ruff format` under the `py314` target: two `except (A, B):` clauses in `src/jwt_util.py` become the equivalent PEP 758 form `except A, B:`.
 - A targeted lockfile update of `pygments` only, so that the audit gate starts green.
 - Add `.github/workflows/ci.yml` (workflow name `CI`). It runs on pull requests targeting `main`, on pushes to `main` and on manual dispatch, with six jobs:
   - **Quality** (Ubuntu, 3.14): lockfile check, locked sync, then Ruff lint, Ruff format and mypy, each reported independently;
@@ -50,7 +50,7 @@ Every quality gate in dev-utils (lockfile, Ruff, mypy, the default and packaging
 - **Changed tests:** `tests/helpers.py` (tool requirement helper), `tests/test_fixtures.py` (helper tests), `tests/test_repo_docs.py` (always-collected shell cases), `tests/test_packaging.py` (uv requirement, metadata expectations).
 - **Changed documentation:** `README.md` (badge, pipx example interpreter, Development section).
 - **Local environment:** `.venv` is recreated with Python 3.14. There are no global changes.
-- **Unchanged:** `src/`, runtime dependency ranges, Ruff rule selection, mypy strictness, pytest configuration, `MANIFEST.in`, and archived OpenSpec changes.
+- **Unchanged:** application behaviour (`src/` only has the formatter rewrite above), runtime dependency ranges, Ruff rule selection, mypy strictness, pytest configuration, `MANIFEST.in`, and archived OpenSpec changes.
 - **External services:** GitHub Actions (hosted runners and cache), the OSV API (through `uv audit`), PyPI and the Astral download mirror, and Dependabot.
 - **Repository settings** (not changed by this phase, documented for the owner): Dependabot alerts and security updates; later, branch protection requiring `CI result`.
 

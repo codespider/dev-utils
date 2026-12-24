@@ -49,7 +49,7 @@ Conventions:
 
 ## 9. Negative verification and final local gates
 
-- [ ] 9.1 In a disposable copy of the repository (`git worktree add` in `mktemp -d`, removed afterwards), check each of these failures one at a time, reverting between them:
+- [x] 9.1 In a disposable copy of the repository (`git worktree add` in `mktemp -d`, removed afterwards), check each of these failures one at a time, reverting between them:
   - a stale lockfile fails `uv lock --check`;
   - a Ruff violation fails;
   - an unformatted file fails the format check;
@@ -60,9 +60,9 @@ Conventions:
   - a removed console script fails the packaging tests;
   - an invalid workflow expression fails actionlint.
   Verify: each check exits non-zero, and `git status` in the real checkout is unchanged.
-- [ ] 9.2 Check the tool policy and the aggregate. With a `PATH` lacking zsh on this Mac and `CI=true`, the zsh cases fail. Simulating Linux (patching `sys.platform`, via the unit tests in 4.1), they skip. With `CI=true` and no `uv` on `PATH`, the packaging tests fail. Run the `CI result` script with results `success success success`, `success failure success`, `success cancelled success` and `skipped success success`. Verify: only the first case exits 0.
-- [ ] 9.3 Run the final local gates: `uv lock --check`, `uv sync --locked`, `ruff check .`, `ruff format --check .`, `mypy src tests`, `pytest -q -rs`, `pytest -m packaging -rs`, `uv build`, `uv audit --locked --preview-features audit-command`, `openspec validate --all --strict`, `git diff --check`, actionlint on both workflows, and the Dependabot schema check. Verify: all exit 0, the environment is Python 3.14, and the diff against `main` has no `src/` changes.
-- [ ] 9.4 Push `ci/quality-gates` to `origin` without opening a PR. Verify: `git status -sb` shows the branch in sync with `origin/ci/quality-gates`.
+- [x] 9.2 Check the tool policy and the aggregate. With a `PATH` lacking zsh on this Mac and `CI=true`, the zsh cases fail. Simulating Linux (patching `sys.platform`, via the unit tests in 4.1), they skip. With `CI=true` and no `uv` on `PATH`, the packaging tests fail. Run the `CI result` script with results `success success success`, `success failure success`, `success cancelled success` and `skipped success success`. Verify: only the first case exits 0.
+- [x] 9.3 Run the final local gates: `uv lock --check`, `uv sync --locked`, `ruff check .`, `ruff format --check .`, `mypy src tests`, `pytest -q -rs`, `pytest -m packaging -rs`, `uv build`, `uv audit --locked --preview-features audit-command`, `openspec validate --all --strict`, `git diff --check`, actionlint on both workflows, and the Dependabot schema check. Verify: all exit 0, the environment is Python 3.14, and the only `src/` change against `main` is the formatter-required PEP 758 rewrite of two `except` clauses in `jwt_util.py` (no behaviour change).
+- [x] 9.4 Push `ci/quality-gates` to `origin` without opening a PR. Verify: `git status -sb` shows the branch in sync with `origin/ci/quality-gates`.
 
 ## 10. Hosted verification (after the PR is opened; observed runs only)
 
