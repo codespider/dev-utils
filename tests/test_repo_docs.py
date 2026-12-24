@@ -1,6 +1,6 @@
-"""The README's organizer documentation matches the implementation.
+"""The repository organizer guide (docs/repo.md) matches the implementation.
 
-The `rcd` shell function is extracted verbatim from the README and executed
+The `rcd` shell function is extracted verbatim from the guide and executed
 under bash and zsh with a stub fzf, so the documented text is what is tested.
 """
 
@@ -20,7 +20,9 @@ from organizer_support import init_repo
 
 from repo_organizer import pull, status, urls
 
-README = (CHECKOUT / "README.md").read_text()
+GUIDE_PATH = CHECKOUT / "docs" / "repo.md"
+GUIDE = GUIDE_PATH.read_text()
+RCD_BEGIN = "<!-- rcd:begin -->"
 
 FZF_STUB = """#!/bin/sh
 if [ -n "$FZF_EXIT" ]; then cat >/dev/null; exit "$FZF_EXIT"; fi
@@ -29,7 +31,7 @@ grep -F -- "$FZF_PICK" | head -n 1
 
 
 def rcd_function() -> str:
-    block = README.split("<!-- rcd:begin -->", 1)[1].split("<!-- rcd:end -->", 1)[0]
+    block = GUIDE.split(RCD_BEGIN, 1)[1].split("<!-- rcd:end -->", 1)[0]
     match = re.search(r"```sh\n(.*?)```", block, re.S)
     assert match, "rcd block missing"
     return match.group(1)
@@ -179,9 +181,8 @@ def test_missing_shell_policy(
 
 
 def organizer_section() -> str:
-    """The organizer section only, up to the next level-2 heading."""
-    section = README.split("## Repository organizer", 1)[1]
-    return section.split("\n## ", 1)[0]
+    """The whole repository organizer guide."""
+    return GUIDE
 
 
 def test_documented_labels_and_exit_codes():
@@ -210,9 +211,11 @@ def test_documented_clone_examples_parse():
         urls.parse(url.strip("`"))
 
 
-def test_existing_sections_preserved():
-    assert (
-        README.index("## JWT decoder (CLI)")
-        < README.index("## Git branch cleanup (CLI)")
-        < README.index("## Repository organizer")
-    )
+def test_rcd_documented_once():
+    """The tested function is the only copy users can paste."""
+    docs = [CHECKOUT / "README.md", *sorted((CHECKOUT / "docs").glob("*.md"))]
+    holders = [
+        p.relative_to(CHECKOUT).as_posix() for p in docs if RCD_BEGIN in p.read_text()
+    ]
+    assert holders == ["docs/repo.md"]
+    assert GUIDE.count(RCD_BEGIN) == 1

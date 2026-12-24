@@ -90,7 +90,7 @@ The distribution SHALL declare its licence as the SPDX expression `MIT` using PE
 - **THEN** it contains `LICENSE` and its `PKG-INFO` contains `License-Expression: MIT`
 
 ### Requirement: Descriptive package metadata
-The distribution metadata SHALL include the summary "Command-line utilities for Git repository management, safe branch cleanup and JWT inspection and verification.", `README.md` as a Markdown long description, repository and issue-tracker URLs, keywords, and only classifiers that are accurate. The name `dev-utils`, version `0.1.0` and `Requires-Python: >=3.13` SHALL be unchanged.
+The distribution metadata SHALL include the summary "Command-line utilities for Git repository management, safe branch cleanup and JWT inspection and verification.", `README.md` as a Markdown long description, repository and issue-tracker URLs, keywords, and only classifiers that are accurate. The name `dev-utils` and version `0.1.0` SHALL be unchanged, and `Requires-Python` SHALL be `>=3.14`.
 
 #### Scenario: Summary and long description
 - **WHEN** the built wheel's `METADATA` is inspected
@@ -102,11 +102,20 @@ The distribution metadata SHALL include the summary "Command-line utilities for 
 
 #### Scenario: Accurate classifiers
 - **WHEN** the built wheel's `Classifier` lines are inspected
-- **THEN** they include `Programming Language :: Python :: 3.13` and `Programming Language :: Python :: 3 :: Only`, name no other Python minor version, and include no `License ::` classifier
+- **THEN** they include `Programming Language :: Python :: 3 :: Only` and a `Programming Language :: Python :: 3.N` classifier for exactly the supported Python minor versions that have passed verification (3.14 and 3.15), name no other Python minor version (in particular not 3.13), and include no `License ::` or `Operating System ::` classifier
+
+#### Scenario: Classifiers follow verification
+- **GIVEN** a Python minor version that has not yet passed its verification (local for the 3.14 baseline, the hosted CI job for 3.15)
+- **WHEN** the classifiers are inspected
+- **THEN** no classifier names that version
 
 #### Scenario: Identity unchanged
 - **WHEN** the built wheel's `METADATA` is inspected
-- **THEN** it contains `Name: dev-utils`, `Version: 0.1.0` and `Requires-Python: >=3.13`
+- **THEN** it contains `Name: dev-utils`, `Version: 0.1.0` and `Requires-Python: >=3.14`
+
+#### Scenario: Unsupported interpreter rejected
+- **WHEN** an installer resolves the distribution for Python 3.13
+- **THEN** the distribution is not selected because of its `Requires-Python` constraint
 
 ### Requirement: Source distribution contents
 The source distribution SHALL contain `pyproject.toml`, `uv.lock`, `README.md`, `LICENSE`, every packaged module, and the complete test suite including shared fixtures and helpers. It SHALL NOT contain Git metadata, virtual environments, caches, bytecode, temporary or editor files, IDE metadata, `.envrc`, OpenSpec planning files or the removed `cli` package.
