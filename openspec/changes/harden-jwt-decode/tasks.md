@@ -49,15 +49,17 @@ Design references are to `design.md` sections (§) and decisions (D-n). Requirem
 
 ## 2. Dependency review and targeted upgrade (D1)
 
-- [ ] 2.1 Re-query OSV for `pyjwt` and `cryptography` immediately before upgrading. If a newer patched release or a new advisory has appeared since 2026-12-24, stop and report before choosing versions.
-- [ ] 2.2 Edit `pyproject.toml` to `"pyjwt[crypto]>=2.15.1"` (nothing else), then run `uv lock --upgrade-package pyjwt --upgrade-package cryptography`. Verify that `git diff uv.lock` moves only:
+- [x] 2.1 Re-query OSV for `pyjwt` and `cryptography` immediately before upgrading. If a newer patched release or a new advisory has appeared since 2026-12-24, stop and report before choosing versions.
+  - Outcome (2026-12-24): OSV lists no advisories for pyjwt 2.15.1, cryptography 51.0.1, cffi 2.0.0/2.1.1 or click 8.3.1; 2.15.1 and 51.0.1 are the latest releases. `GHSA-gvp8-978c-rx2q` has no fixed version but affects only 2.11.0–2.13.0.
+- [x] 2.2 Edit `pyproject.toml` to `"pyjwt[crypto]>=2.15.1"` (nothing else), then run `uv lock --upgrade-package pyjwt --upgrade-package cryptography`. Verify that `git diff uv.lock` moves only:
   - pyjwt 2.10.1 → 2.15.1;
   - cryptography 46.0.3 → 51.0.1;
   - a second `cffi` 2.1.1 entry scoped to `python_full_version >= '3.15'`, with the matching `resolution-markers`.
 
   Any other version change means revert and report. Verify `uv lock --check` and `uv sync --locked`.
-- [ ] 2.3 Run `uv run pytest -q`. Because group 1 moved the transport mocks onto the fake connection, no test is expected to fail. If a test fails only because a mock depends on PyJWT internals, update that mock in this same commit so it exercises the same behaviour through the fake connection. Any behavioural failure means stop and report. Do not add `skip`/`xfail` markers or weaken assertions.
-- [ ] 2.4 Verify `uv run mypy src tests`, `uv run pytest -m packaging` (the wheel's `Requires-Dist` is still exactly `click` and `pyjwt[crypto]`) and `uv run python -c "import jwt, cryptography; print(jwt.__version__, cryptography.__version__)"` → `2.15.1 51.0.1`.
+- [x] 2.3 Run `uv run pytest -q`. Because group 1 moved the transport mocks onto the fake connection, no test is expected to fail. If a test fails only because a mock depends on PyJWT internals, update that mock in this same commit so it exercises the same behaviour through the fake connection. Any behavioural failure means stop and report. Do not add `skip`/`xfail` markers or weaken assertions.
+  - Outcome: no mock needed changing. Three `test_invalid_jwks_url_is_not_echoed` cases exposed a message change caused by PyJWT itself (the `PyJWKClient` constructor now rejects non-http(s) schemes, and `http.client.InvalidURL` is wrapped in `PyJWKClientConnectionError`). The upgrade commit preserves the existing messages with a type-based mapping in `_signing_key`; groups 5 and 7 replace that code.
+- [x] 2.4 Verify `uv run mypy src tests`, `uv run pytest -m packaging` (the wheel's `Requires-Dist` is still exactly `click` and `pyjwt[crypto]`) and `uv run python -c "import jwt, cryptography; print(jwt.__version__, cryptography.__version__)"` → `2.15.1 51.0.1`.
 
 **Acceptance:** the lock diff touches only the listed packages, all tests and packaging tests pass, and nothing is skipped or xfailed. Commit: `build(deps): upgrade pyjwt to 2.15.1 and cryptography to 51.0.1`.
 

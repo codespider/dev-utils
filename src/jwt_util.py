@@ -169,7 +169,18 @@ def _signing_key(token: str, jwks_url: str) -> Any:
     except ValueError as exc:
         raise JwtDecodeError(MSG_JWKS_URL) from exc
     try:
-        return PyJWKClient(jwks_url).get_signing_key_from_jwt(token).key
+        client = PyJWKClient(jwks_url)
+    except jwt_errors.PyJWKClientError as exc:
+        # PyJWT >= 2.13 rejects schemes other than http/https here; urllib
+        # used to reject them when opening, as a retrieval error.
+        raise JwtDecodeError(MSG_JWKS_UNREACHABLE) from exc
+    try:
+        return client.get_signing_key_from_jwt(token).key
+    except jwt_errors.PyJWKClientConnectionError as exc:
+        # PyJWT >= 2.14 wraps http.client errors, including InvalidURL.
+        if isinstance(exc.__cause__, http.client.InvalidURL):
+            raise JwtDecodeError(MSG_JWKS_URL) from exc
+        raise
     except http.client.InvalidURL as exc:  # e.g. a non-numeric port
         raise JwtDecodeError(MSG_JWKS_URL) from exc
     except http.client.HTTPException as exc:  # e.g. truncated response
