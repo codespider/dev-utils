@@ -196,6 +196,9 @@ def test_installed_commands_run_outside_checkout(venv, repo, tmp_path):
     decoded = _run(venv, "jwt-decode", _unsigned_token(), cwd=outside)
     assert decoded.returncode == 0, decoded.stderr
     assert "=== Header ===" in decoded.stdout and '"sub": "test"' in decoded.stdout
+    assert decoded.stderr == (
+        "WARNING: Signature not verified. Do not trust these claims.\n"
+    )
 
     # The installed packages are imported from the venv, not the checkout.
     where = _run(

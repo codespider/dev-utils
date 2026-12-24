@@ -15,6 +15,10 @@ from jwt import exceptions as jwt_errors
 # Keys that we will render in a more human-friendly way
 TIME_KEYS = ("iat", "exp", "nbf", "auth_time")
 
+#: Written to stderr after every successful inspection (never after
+#: verification or a failure). Plain text, so it is safe in any terminal.
+WARNING_UNVERIFIED = "WARNING: Signature not verified. Do not trust these claims."
+
 #: Set to "1" to show tracebacks (which may contain sensitive data).
 DEBUG_ENV = "JWT_DECODE_DEBUG"
 
@@ -302,6 +306,8 @@ def _decode(
         payload = format_timestamp_fields(payload)
 
     pretty_print_jwt(header, payload)
+    if not verify:
+        click.echo(WARNING_UNVERIFIED, err=True)
 
 
 if __name__ == "__main__":

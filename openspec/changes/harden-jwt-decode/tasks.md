@@ -65,7 +65,7 @@ Design references are to `design.md` sections (§) and decisions (D-n). Requirem
 
 ## 3. Inspection warning
 
-- [ ] 3.1 Tests first (requirement "Inspection warning"):
+- [x] 3.1 Tests first (requirement "Inspection warning"):
   - default, `--no-verify`, `--file`, stdin, `--raw` and `--pretty-time` each give `stderr == WARNING + "\n"` with stdout byte-identical to before;
   - update `test_header_and_payload_rendering_is_exact` to expect the warning on stderr;
   - expired and unsigned tokens remain inspectable and warn;
@@ -73,8 +73,8 @@ Design references are to `design.md` sections (§) and decisions (D-n). Requirem
   - the warning contains no `\x1b`.
 
   Confirm the new assertions fail.
-- [ ] 3.2 Add a `WARNING_UNVERIFIED` constant and emit it with `click.echo(..., err=True)` after `pretty_print_jwt` in the inspection path only. Verify that the 3.1 tests pass and that `rg -n 'style\(|secho' src/jwt_util.py` is empty.
-- [ ] 3.3 Extend the installed-wheel smoke test in `tests/test_packaging.py` to assert `decoded.stderr == "WARNING: Signature not verified. Do not trust these claims.\n"`. Verify with `uv run pytest -m packaging`.
+- [x] 3.2 Add a `WARNING_UNVERIFIED` constant and emit it with `click.echo(..., err=True)` after `pretty_print_jwt` in the inspection path only. Verify that the 3.1 tests pass and that `rg -n 'style\(|secho' src/jwt_util.py` is empty.
+- [x] 3.3 Extend the installed-wheel smoke test in `tests/test_packaging.py` to assert `decoded.stderr == "WARNING: Signature not verified. Do not trust these claims.\n"`. Verify with `uv run pytest -m packaging`.
 
 **Acceptance:** every successful inspection warns exactly once on stderr, stdout is unchanged, and there is no warning on failure or help. Commit: `feat(jwt): warn that inspected claims are unverified`.
 

@@ -13,6 +13,7 @@ test at teardown if one was made, even when the application caught the error.
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import io
 import json
@@ -38,6 +39,7 @@ import jwt_util
 JWKS_URL = "https://jwks.example.invalid/keys"
 ISSUER = "https://issuer.example.invalid"
 TIME_CLAIMS = ("iat", "exp", "nbf", "auth_time")
+WARNING_LINE = "WARNING: Signature not verified. Do not trust these claims.\n"
 
 
 # ---- helpers ---------------------------------------------------------------
@@ -52,9 +54,14 @@ class Result:
 
 
 def run(
-    *args: str, input: str | bytes | None = None, env: Mapping[str, str] | None = None
+    *args: str,
+    input: str | bytes | None = None,
+    env: Mapping[str, str] | None = None,
+    color: bool = False,
 ) -> Result:
-    result = CliRunner().invoke(jwt_util.cli, list(args), input=input, env=env)
+    result = CliRunner().invoke(
+        jwt_util.cli, list(args), input=input, env=env, color=color
+    )
     return Result(result.exit_code, result.stdout, result.stderr, result.exception)
 
 
@@ -516,7 +523,7 @@ def test_header_and_payload_rendering_is_exact() -> None:
         '  "sub": "x"\n'
         "}\n"
     )
-    assert result.stderr == ""
+    assert result.stderr == WARNING_LINE
 
 
 def test_custom_header_fields_are_rendered() -> None:
@@ -592,6 +599,94 @@ def test_explicit_no_verify(https: FakeNetwork) -> None:
     assert https.connections == []
 
 
+def _expected_rendering(token: str, *, raw: bool = False) -> str:
+    """The unchanged stdout rendering, built from the existing functions."""
+    header, payload = jwt_util.decode_no_verify(token)
+    if not raw:
+        payload = jwt_util.format_timestamp_fields(payload)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        jwt_util.pretty_print_jwt(header, payload)
+    return out.getvalue()
+
+
+INSPECTED = {"sub": "warn", "exp": 1700000000, "nested": {"a": [1, None]}}
+
+
+@pytest.mark.parametrize(
+    ("args", "stdin", "raw"),
+    [
+        ([], None, False),
+        (["--no-verify"], None, False),
+        (["--file", "{file}"], None, False),
+        ([], "{token}", False),
+        (["--raw"], None, True),
+        (["--pretty-time"], None, False),
+    ],
+    ids=["default", "no-verify", "file", "stdin", "raw", "pretty-time"],
+)
+def test_inspection_warns_once_on_stderr(
+    tmp_path: Path, https: FakeNetwork, args: list[str], stdin: str | None, raw: bool
+) -> None:
+    token = unsigned(INSPECTED)
+    token_file = tmp_path / "token.jwt"
+    token_file.write_text(token)
+    argv = [a.format(file=token_file) for a in args]
+    if stdin is None and "--file" not in args:
+        argv.append(token)
+    result = run(*argv, input=stdin.format(token=token) if stdin else None)
+    assert result.exit_code == 0, result
+    assert result.stderr == WARNING_LINE
+    assert result.stdout == _expected_rendering(token, raw=raw)
+    assert https.connections == []
+
+
+def test_warning_is_plain_text() -> None:
+    assert jwt_util.WARNING_UNVERIFIED + "\n" == WARNING_LINE
+    result = run(unsigned({"sub": "x"}), color=True)
+    assert result.stderr == WARNING_LINE
+    assert "\x1b" not in result.stderr
+
+
+def test_expired_and_unsigned_tokens_are_inspected_with_warning(
+    keys: KeyPair,
+) -> None:
+    for token in (
+        keys.sign(valid_claims(exp=int(time.time()) - 600)),
+        unsigned(valid_claims()),
+    ):
+        result = run(token)
+        assert result.exit_code == 0, result
+        assert result.stderr == WARNING_LINE
+
+
+@pytest.mark.parametrize(
+    ("args", "stdin"),
+    [
+        (["abc"], None),
+        (["not.a.jwt"], None),
+        ([], ""),
+        (["--help"], None),
+        (["-h"], None),
+    ],
+    ids=["malformed", "malformed-segments", "missing-input", "help", "h"],
+)
+def test_no_warning_without_successful_inspection(
+    args: list[str], stdin: str | None
+) -> None:
+    result = run(*args, input=stdin)
+    assert "WARNING" not in result.stderr
+    assert "WARNING" not in result.stdout
+
+
+def test_no_warning_for_undecodable_file(tmp_path: Path) -> None:
+    token_file = tmp_path / "token.jwt"
+    token_file.write_bytes(b"\xff\xfe not utf-8")
+    result = run("--file", str(token_file))
+    assert result.exit_code == 1
+    assert "WARNING" not in result.stderr
+
+
 # ---- verification ------------------------------------------------------------
 
 
@@ -607,6 +702,7 @@ def test_successful_verification(keys: KeyPair, jwks: dict[str, Any]) -> None:
     assert result.exit_code == 0, result
     assert payload_of(result.stdout)["sub"] == "user-1"
     assert '"kid": "k1"' in result.stdout
+    assert result.stderr == ""
 
 
 def test_verification_accepts_any_of_several_issuers(
