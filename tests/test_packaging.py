@@ -491,7 +491,7 @@ def test_wheel_descriptive_metadata(wheel: Path) -> None:
     lines = headers.splitlines()
     assert "Name: dev-utils" in lines
     assert "Version: 0.1.0" in lines
-    assert "Requires-Python: >=3.13" in lines
+    assert "Requires-Python: >=3.14" in lines
     assert (
         "Summary: Command-line utilities for Git repository management, safe "
         "branch cleanup and JWT inspection and verification."
@@ -506,12 +506,12 @@ def test_wheel_descriptive_metadata(wheel: Path) -> None:
     classifiers = [
         ln.removeprefix("Classifier: ") for ln in lines if ln.startswith("Classifier: ")
     ]
-    assert "Programming Language :: Python :: 3.13" in classifiers
+    assert "Programming Language :: Python :: 3.14" in classifiers
     assert "Programming Language :: Python :: 3 :: Only" in classifiers
     minors = [
         c for c in classifiers if c.startswith("Programming Language :: Python :: 3.")
     ]
-    assert minors == ["Programming Language :: Python :: 3.13"], classifiers
+    assert minors == ["Programming Language :: Python :: 3.14"], classifiers
     assert not any(
         c.startswith(("License ::", "Operating System ::", "Development Status ::"))
         for c in classifiers

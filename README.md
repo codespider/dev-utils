@@ -6,7 +6,7 @@ Inspect JWTs from the terminal, and optionally verify them against a JWKS.
 
 - Install with pipx (from Git):
   ```bash
-  pipx install --python "$(uv python find 3.13)" "git+https://github.com/codespider/dev-utils.git@main"
+  pipx install --python "$(uv python find 3.14)" "git+https://github.com/codespider/dev-utils.git@main"
   ```
 
 **Inspection (default).** `jwt-decode` decodes and prints the header and
@@ -428,7 +428,7 @@ original only as a behavioural reference; no code was copied. To migrate:
 
 ## Development
 
-Requires Python 3.13 or newer and [uv](https://docs.astral.sh/uv/).
+Requires Python 3.14 or newer and [uv](https://docs.astral.sh/uv/).
 `pyproject.toml` and `uv.lock` are the only dependency definitions.
 
 - **Runtime dependencies** (installed with the package): `click` and

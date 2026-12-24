@@ -15,10 +15,10 @@ Conventions:
 
 ## 2. Python 3.14 baseline
 
-- [ ] 2.1 Set `requires-python = ">=3.14"`, Ruff `target-version = "py314"`, mypy `python_version = "3.14"`, and classifiers `3`, `3 :: Only`, `3.14` (remove 3.13) in `pyproject.toml`. Then run `uv lock` without upgrades. Verify: the `uv.lock` diff shows only `requires-python`, resolution markers and removed `cp313` wheel entries, with no package version changes (compared by script).
-- [ ] 2.2 Recreate `.venv` with Python 3.14 (`uv sync --locked --python 3.14`). Verify: `uv run python -V` reports 3.14.x. No global configuration, interpreter or shell file is changed.
-- [ ] 2.3 Update `test_wheel_descriptive_metadata` to expect `Requires-Python: >=3.14` and exactly the `3.14` minor classifier. Update the README pipx example (`uv python find 3.14`) and the Development requirement line. Verify: `rg -n '3\.13' pyproject.toml README.md tests src` finds nothing.
-- [ ] 2.4 Run all local gates under 3.14: `uv lock --check`, `uv sync --locked`, `ruff check .`, `ruff format --check .`, `mypy src tests`, `pytest -q -rs`, `pytest -m packaging -rs`, `uv build`. Fix only genuine findings, without weakening any rule. Verify: all exit 0. Commit as `build(python)!: require Python 3.14 or newer`.
+- [x] 2.1 Set `requires-python = ">=3.14"`, Ruff `target-version = "py314"`, mypy `python_version = "3.14"`, and classifiers `3`, `3 :: Only`, `3.14` (remove 3.13) in `pyproject.toml`. Then run `uv lock` without upgrades. Verify: the `uv.lock` diff shows only `requires-python`, resolution markers and removed `cp313` wheel entries, with no package version changes (compared by script).
+- [x] 2.2 Recreate `.venv` with Python 3.14 (`uv sync --locked --python 3.14`). Verify: `uv run python -V` reports 3.14.x. No global configuration, interpreter or shell file is changed.
+- [x] 2.3 Update `test_wheel_descriptive_metadata` to expect `Requires-Python: >=3.14` and exactly the `3.14` minor classifier. Update the README pipx example (`uv python find 3.14`) and the Development requirement line. Verify: `rg -n '3\.13' pyproject.toml README.md tests src` finds nothing.
+- [x] 2.4 Run all local gates under 3.14: `uv lock --check`, `uv sync --locked`, `ruff check .`, `ruff format --check .`, `mypy src tests`, `pytest -q -rs`, `pytest -m packaging -rs`, `uv build`. Fix only genuine findings, without weakening any rule. Verify: all exit 0. Commit as `build(python)!: require Python 3.14 or newer`.
 
 ## 3. Pygments security remediation
 
