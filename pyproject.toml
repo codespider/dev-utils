@@ -19,7 +19,7 @@ classifiers = [
 ]
 dependencies = [
     "pyjwt[crypto]>=2.15.1",
-    "click>=8.1",
+    "click>=8.5.1",
 ]
 
 [project.urls]
