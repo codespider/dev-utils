@@ -27,12 +27,12 @@ Conventions:
 ## 4. Platform-specific tool requirements in tests
 
 - [x] 4.1 Add `ci_mode()` and `require_tool(name, *, required_in_ci)` to `tests/helpers.py`, with tests in `tests/test_fixtures.py`. The tests cover: tool found; missing locally (skip); missing in CI mode when required (fail); missing in CI mode when optional (skip); and `CI` values `""`, `false`, `FALSE`, `0`, `true` and `1`. Verify: the new tests pass.
-- [ ] 4.2 Parametrise the `rcd` tests in `tests/test_repo_docs.py` over `["bash", "zsh"]`, resolving through `require_tool` (bash always required in CI; zsh required in CI only on macOS). Switch the packaging `uv` fixture to `require_tool("uv", required_in_ci=True)`. Verify: `uv run pytest tests/test_repo_docs.py -rs` passes both shells locally. Run the packaging suite with `CI=true UV_LOCKED=1 UV_PYTHON_PREFERENCE=only-system UV_PYTHON_DOWNLOADS=never UV_PYTHON=<3.14 path>` and confirm it passes with no skips, which shows `UV_LOCKED` does not disturb the fixtures. Commit as `test: enforce platform-specific shell and tool requirements`.
+- [x] 4.2 Parametrise the `rcd` tests in `tests/test_repo_docs.py` over `["bash", "zsh"]`, resolving through `require_tool` (bash always required in CI; zsh required in CI only on macOS). Switch the packaging `uv` fixture to `require_tool("uv", required_in_ci=True)`. Verify: `uv run pytest tests/test_repo_docs.py -rs` passes both shells locally. Run the packaging suite with `CI=true UV_LOCKED=1 UV_PYTHON_PREFERENCE=only-system UV_PYTHON_DOWNLOADS=never UV_PYTHON=<3.14 path>` and confirm it passes with no skips, which shows `UV_LOCKED` does not disturb the fixtures. Commit as `test: enforce platform-specific shell and tool requirements`.
 
 ## 5. CI workflow
 
-- [ ] 5.1 Create `.github/workflows/ci.yml` with the triggers, concurrency, permissions, environment, pinned actions, checksum selection, interpreter binding, the Quality, Tests (three-entry matrix), Packaging and `CI result` jobs, timeouts and integrity checks from design.md sections 2–8. Verify: actionlint v1.7.12 (`go run …@v1.7.12`) exits 0, and every `uses:` is a 40-hex SHA with a version comment.
-- [ ] 5.2 Simulate the CI test step locally: `CI=true UV_OFFLINE=1 UV_LOCKED=1 uv run pytest -q -rs`. Verify: exit 0 with no skips, and `git status --porcelain --untracked-files=no` is empty. Commit as `ci: add cross-platform quality and packaging checks`.
+- [x] 5.1 Create `.github/workflows/ci.yml` with the triggers, concurrency, permissions, environment, pinned actions, checksum selection, interpreter binding, the Quality, Tests (three-entry matrix), Packaging and `CI result` jobs, timeouts and integrity checks from design.md sections 2–8. Verify: actionlint v1.7.12 (`go run …@v1.7.12`) exits 0, and every `uses:` is a 40-hex SHA with a version comment.
+- [x] 5.2 Simulate the CI test step locally: `CI=true UV_OFFLINE=1 UV_LOCKED=1 uv run pytest -q -rs`. Verify: exit 0 with no skips, and `git status --porcelain --untracked-files=no` is empty. Commit as `ci: add cross-platform quality and packaging checks`.
 
 ## 6. Dependency audit workflow
 

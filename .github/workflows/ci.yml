@@ -1,0 +1,327 @@
+# Required verification for pull requests and main.
+#
+# Every command below is the same one contributors run locally (see the
+# Development section of README.md). The jobs run concurrently; "CI result"
+# aggregates them into the single check intended for branch protection.
+
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Newer commits cancel older runs of the same pull request only. Pushes to
+  # main and manual runs get a unique group and are never cancelled.
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # uv is pinned and its download is verified against these SHA-256 values
+  # (from the uv 0.14.0 GitHub release .sha256 assets, matching the release
+  # asset digests). Update the version and both checksums together.
+  PINNED_UV_VERSION: "0.14.0"
+  PINNED_UV_SHA256_LINUX_X64: "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"
+  PINNED_UV_SHA256_MACOS_ARM64: "9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1"
+  # uv may only use the interpreter provided by actions/setup-python.
+  UV_PYTHON_DOWNLOADS: never
+  UV_PYTHON_PREFERENCE: only-system
+
+jobs:
+  quality:
+    name: Quality (lint, format, types)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      UV_LOCKED: "1"
+      EXPECTED_PYTHON: "3.14"
+      EXPECTED_ARCH: X64
+    steps:
+      - name: Check out repository
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        id: py
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.EXPECTED_PYTHON }}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.PINNED_UV_VERSION }}
+          checksum: ${{ runner.os == 'macOS' && env.PINNED_UV_SHA256_MACOS_ARM64 || env.PINNED_UV_SHA256_LINUX_X64 }}
+          require-checksums: true
+          python-version: ${{ env.EXPECTED_PYTHON }}
+          enable-cache: true
+
+      - name: Bind uv to the setup-python interpreter
+        env:
+          PYTHON_PATH: ${{ steps.py.outputs.python-path }}
+        run: echo "UV_PYTHON=${PYTHON_PATH}" >> "$GITHUB_ENV"
+
+      - name: Show environment
+        run: |
+          python --version
+          uv --version
+          git --version
+          uname -srm
+          echo "UV_PYTHON=${UV_PYTHON}"
+          uv python find
+
+      - name: Check lockfile is up to date
+        run: uv lock --check
+
+      - name: Install locked dependencies
+        id: sync
+        run: uv sync --locked
+
+      - name: Check interpreter and architecture
+        id: interpreter
+        run: |
+          if [ "${RUNNER_ARCH}" != "${EXPECTED_ARCH}" ]; then
+            echo "::error title=Runner architecture::Expected ${EXPECTED_ARCH}, got ${RUNNER_ARCH}."
+            exit 1
+          fi
+          uv run python - <<'PY'
+          import os, platform, sys
+          expected = os.environ["EXPECTED_PYTHON"]
+          print(sys.executable, platform.python_version(), platform.machine())
+          if "%d.%d" % sys.version_info[:2] != expected:
+              sys.exit(f"Interpreter is {platform.python_version()}, expected {expected}")
+          PY
+
+      # The three checks run independently once the environment is ready, so
+      # one failure does not hide another; any failure fails the job.
+      - name: Ruff lint
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' && steps.interpreter.outcome == 'success' }}
+        run: uv run ruff check .
+
+      - name: Ruff format check
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' && steps.interpreter.outcome == 'success' }}
+        run: uv run ruff format --check .
+
+      - name: mypy
+        if: ${{ !cancelled() && steps.sync.outcome == 'success' && steps.interpreter.outcome == 'success' }}
+        run: uv run mypy src tests
+
+      - name: Check tracked files are unchanged
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: |
+          changes="$(git status --porcelain=v1 --untracked-files=no)"
+          if [ -n "${changes}" ]; then
+            echo "::error title=Working tree modified::CI must not modify tracked files."
+            printf '%s\n' "${changes}"
+            exit 1
+          fi
+
+  tests:
+    name: Tests (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            python: "3.14"
+            arch: X64
+          - os: ubuntu-24.04
+            python: "3.15"
+            arch: X64
+          - os: macos-26
+            python: "3.14"
+            arch: ARM64
+    env:
+      UV_LOCKED: "1"
+      EXPECTED_PYTHON: ${{ matrix.python }}
+      EXPECTED_ARCH: ${{ matrix.arch }}
+    steps:
+      - name: Check out repository
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        id: py
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.EXPECTED_PYTHON }}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.PINNED_UV_VERSION }}
+          checksum: ${{ runner.os == 'macOS' && env.PINNED_UV_SHA256_MACOS_ARM64 || env.PINNED_UV_SHA256_LINUX_X64 }}
+          require-checksums: true
+          python-version: ${{ env.EXPECTED_PYTHON }}
+          enable-cache: true
+
+      - name: Bind uv to the setup-python interpreter
+        env:
+          PYTHON_PATH: ${{ steps.py.outputs.python-path }}
+        run: echo "UV_PYTHON=${PYTHON_PATH}" >> "$GITHUB_ENV"
+
+      - name: Show environment
+        run: |
+          python --version
+          uv --version
+          git --version
+          uname -srm
+          echo "UV_PYTHON=${UV_PYTHON}"
+          uv python find
+
+      - name: Install locked dependencies
+        run: uv sync --locked
+
+      - name: Check interpreter and architecture
+        run: |
+          if [ "${RUNNER_ARCH}" != "${EXPECTED_ARCH}" ]; then
+            echo "::error title=Runner architecture::Expected ${EXPECTED_ARCH}, got ${RUNNER_ARCH}."
+            exit 1
+          fi
+          uv run python - <<'PY'
+          import os, platform, sys
+          expected = os.environ["EXPECTED_PYTHON"]
+          print(sys.executable, platform.python_version(), platform.machine())
+          if "%d.%d" % sys.version_info[:2] != expected:
+              sys.exit(f"Interpreter is {platform.python_version()}, expected {expected}")
+          PY
+
+      # UV_OFFLINE stops uv itself from reaching a package index. Network
+      # isolation of the code under test comes from the test suite's guards.
+      - name: Default test suite (offline)
+        env:
+          UV_OFFLINE: "1"
+        run: uv run pytest -q -rs
+
+      - name: Check tracked files are unchanged
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: |
+          changes="$(git status --porcelain=v1 --untracked-files=no)"
+          if [ -n "${changes}" ]; then
+            echo "::error title=Working tree modified::CI must not modify tracked files."
+            printf '%s\n' "${changes}"
+            exit 1
+          fi
+
+  packaging:
+    name: Packaging (build, install, inspect)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      UV_LOCKED: "1"
+      EXPECTED_PYTHON: "3.14"
+      EXPECTED_ARCH: X64
+    steps:
+      - name: Check out repository
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        id: py
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.EXPECTED_PYTHON }}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.PINNED_UV_VERSION }}
+          checksum: ${{ runner.os == 'macOS' && env.PINNED_UV_SHA256_MACOS_ARM64 || env.PINNED_UV_SHA256_LINUX_X64 }}
+          require-checksums: true
+          python-version: ${{ env.EXPECTED_PYTHON }}
+          enable-cache: true
+
+      - name: Bind uv to the setup-python interpreter
+        env:
+          PYTHON_PATH: ${{ steps.py.outputs.python-path }}
+        run: echo "UV_PYTHON=${PYTHON_PATH}" >> "$GITHUB_ENV"
+
+      - name: Show environment
+        run: |
+          python --version
+          uv --version
+          git --version
+          uname -srm
+          echo "UV_PYTHON=${UV_PYTHON}"
+          uv python find
+
+      - name: Install locked dependencies
+        run: uv sync --locked
+
+      - name: Check interpreter and architecture
+        run: |
+          if [ "${RUNNER_ARCH}" != "${EXPECTED_ARCH}" ]; then
+            echo "::error title=Runner architecture::Expected ${EXPECTED_ARCH}, got ${RUNNER_ARCH}."
+            exit 1
+          fi
+          uv run python - <<'PY'
+          import os, platform, sys
+          expected = os.environ["EXPECTED_PYTHON"]
+          print(sys.executable, platform.python_version(), platform.machine())
+          if "%d.%d" % sys.version_info[:2] != expected:
+              sys.exit(f"Interpreter is {platform.python_version()}, expected {expected}")
+          PY
+
+      # Builds the wheel and sdist, rebuilds the wheel from the sdist, checks
+      # their contents and metadata, and installs the wheel into fresh virtual
+      # environments (resolving the declared runtime dependencies from the
+      # package index) to run all three commands outside the checkout.
+      - name: Packaging tests
+        run: uv run pytest -m packaging -rs
+
+      # The documented build of the checkout itself. dist/ is ignored by Git
+      # and is not uploaded or published.
+      - name: Build distributions
+        run: uv build
+
+      - name: Check tracked files are unchanged
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: |
+          changes="$(git status --porcelain=v1 --untracked-files=no)"
+          if [ -n "${changes}" ]; then
+            echo "::error title=Working tree modified::CI must not modify tracked files."
+            printf '%s\n' "${changes}"
+            exit 1
+          fi
+
+  ci-result:
+    name: CI result
+    # always(): a skipped aggregate would count as passing in branch
+    # protection, so it must run (and fail) even when its needs did not pass.
+    if: ${{ always() }}
+    # Add every new required job to this list.
+    needs: [quality, tests, packaging]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check required jobs
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          REQUIRED: "3"
+        run: |
+          echo "Required job results: ${RESULTS}"
+          read -r -a results <<< "${RESULTS}"
+          if [ "${#results[@]}" -ne "${REQUIRED}" ]; then
+            echo "::error title=CI result::Expected ${REQUIRED} required job results, got ${#results[@]}."
+            exit 1
+          fi
+          for result in "${results[@]}"; do
+            if [ "${result}" != "success" ]; then
+              echo "::error title=CI result::A required job finished with '${result}'."
+              exit 1
+            fi
+          done

@@ -105,7 +105,7 @@ There are no `needs:` among Quality, Tests and Packaging, so they run concurrent
 2. `actions/setup-python` (id `py`) with the job's Python.
 3. `astral-sh/setup-uv` with `version: 0.14.0`, the platform `checksum`, `require-checksums: true`, `python-version` and `enable-cache: true`.
 4. **Bind:** write `UV_PYTHON=${{ steps.py.outputs.python-path }}` to `$GITHUB_ENV`, passed through `env:`.
-5. **Environment:** print `python --version`, `uv --version`, `git --version` and `uname -srm`, and check that `uv python find` resolves to the bound interpreter.
+5. **Environment:** print `python --version`, `uv --version`, `git --version` and `uname -srm`, plus `$UV_PYTHON` and `uv python find`, which are printed for diagnosis only. Paths may differ by symlinks, and once a project `.venv` exists `uv python find` resolves to it. The enforced check is the post-sync *Check interpreter* step.
 
 **Quality:** `uv lock --check` → `uv sync --locked` (id `sync`) → *Check interpreter* → `uv run ruff check .` → `uv run ruff format --check .` → `uv run mypy src tests`. The three checks use `if: ${{ !cancelled() && steps.sync.outcome == 'success' }}`, so all three report after an independent failure, and none runs after a failed setup.
 
