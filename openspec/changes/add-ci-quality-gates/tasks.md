@@ -45,7 +45,7 @@ Conventions:
 
 ## 8. Documentation
 
-- [ ] 8.1 Add exactly one CI badge under `# dev-utils`, and extend the Development section: Python 3.14 minimum; setup; gate commands; default and packaging tests; `CI` mode; offline versus network commands; the audit and its runbook; the Dependabot policy; manual repository settings; and tested platforms, limited to what is verified (Python 3.14 locally; hosted platforms are added only after their jobs pass). Verify: `rg -c 'badge.svg' README.md` prints 1, the README tests pass, and the diff touches only the badge, the pipx example and the Development section. Commit as `docs: document CI and dependency maintenance`.
+- [x] 8.1 Add exactly one CI badge under `# dev-utils`, and extend the Development section: Python 3.14 minimum; setup; gate commands; default and packaging tests; `CI` mode; offline versus network commands; the audit and its runbook; the Dependabot policy; manual repository settings; and tested platforms, limited to what is verified (Python 3.14 locally; hosted platforms are added only after their jobs pass). Verify: `rg -c 'badge.svg' README.md` prints 1, the README tests pass, and the diff touches only the badge, the pipx example and the Development section. Commit as `docs: document CI and dependency maintenance`.
 
 ## 9. Negative verification and final local gates
 

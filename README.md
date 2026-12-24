@@ -1,4 +1,7 @@
 # dev-utils
+
+[![CI](https://github.com/codespider/dev-utils/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/codespider/dev-utils/actions/workflows/ci.yml?query=branch%3Amain)
+
 Developer Utility scripts and tools
 
 ## JWT decoder (CLI)
@@ -445,6 +448,7 @@ uv sync --locked
 Quality checks. These run **offline** once the environment is synced:
 
 ```bash
+uv lock --check
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy src tests
@@ -471,3 +475,77 @@ local Git repositories and simulated JWKS responses. They never read or change
 your Git configuration, your repositories or your installed tools. Packaging
 tests are opt-in because they build the package and install it into temporary
 virtual environments.
+
+### Continuous integration
+
+The [CI workflow](.github/workflows/ci.yml) runs the commands above on every
+pull request to `main` and every push to `main`:
+
+- **Quality:** `uv lock --check`, `uv sync --locked`, Ruff lint, Ruff format
+  check and mypy.
+- **Tests:** `uv run pytest -q -rs` with uv offline, on Ubuntu 24.04 (x86_64)
+  with Python 3.14 and 3.15, and on macOS 26 (arm64) with Python 3.14.
+- **Packaging:** `uv run pytest -m packaging -rs` and `uv build`.
+- **CI result:** passes only when all of the above passed.
+
+The locked environment (`uv sync --locked`) is what the quality checks and
+tests run in. The packaging tests additionally install the built wheel into
+fresh virtual environments, resolving `click` and `pyjwt[crypto]` from the
+package index using the declared constraints. Offline application behaviour
+is enforced by the test suite itself, not by uv's offline mode.
+
+Tests that need an external tool are always collected. If the tool is
+missing, they are skipped with a reason, which `-rs` shows. When the `CI`
+environment variable is set (and is not `false` or `0`), a missing required
+tool fails instead: `uv` and `bash` everywhere, and `zsh` on macOS.
+
+**Tested platforms.** Python 3.14 on macOS (arm64) has been verified locally.
+Linux and Python 3.15 will be listed here once their CI jobs have passed.
+Windows is not tested.
+
+### Dependency auditing
+
+```bash
+uv audit --locked   # needs network access
+```
+
+The audit checks every locked package, including runtime, development and
+platform-specific dependencies, against the [OSV](https://osv.dev) advisory
+database. Only package names and versions are sent. The
+[Dependency audit workflow](.github/workflows/audit.yml) runs it for pull
+requests that change `pyproject.toml` or `uv.lock`, on pushes to `main`,
+weekly (Mondays 09:00 IST) and on demand. It is reported separately from
+`CI result`.
+
+If the audit fails:
+
+1. If it reports **known vulnerabilities**, see which dependency pulls the
+   package in with `uv tree --invert --package <name>`.
+2. Update just that package with `uv lock --upgrade-package <name>`, run the
+   checks above and open a pull request.
+3. If it reports that it **could not complete**, the advisory service or
+   network failed. Re-run the job; this is not a finding.
+
+Advisories are never ignored by default. If one must be, list its single ID
+under `[tool.uv.audit] ignore` in `pyproject.toml` with a comment explaining
+why.
+
+GitHub disables scheduled workflows after 60 days without repository
+activity; re-enable the audit from the Actions tab if that happens.
+
+### Dependency updates
+
+Dependabot proposes updates weekly (Mondays 09:00 IST), for the Python
+dependencies in `pyproject.toml` and `uv.lock` and for the GitHub Actions used
+by the workflows. Minor and patch updates are grouped per ecosystem, major
+updates arrive as separate pull requests, and routine updates wait 7 days
+after release. Security updates are not delayed. Update pull requests run the
+same CI checks and are never merged automatically.
+
+uv is pinned in the workflows together with the SHA-256 checksums of its
+release archives. Update the version and checksums together, in both
+workflow files.
+
+Repository settings, enabled by the maintainer: *Dependency graph*,
+*Dependabot alerts* and *Dependabot security updates*, and `CI result` as a
+required status check for `main`.
