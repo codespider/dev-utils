@@ -109,7 +109,13 @@ Check 0 rejects `verify and no_verify`. Click's own parser does all argument han
 
 **Exit status for a bad URL.** The URL is syntactically an option value, but today it is an exit-1 `Error: Invalid --jwks URL`, and the spec scenario pins exit 1. **Recommendation:** keep exit 1 and the existing prefix, adding a fixed reason. A blank `--jwks` is exit 2, like other blank values. (Decision D2.)
 
-`--file` is opened by `click.File` during parsing (an existing usage error, unchanged) but is not *read* until after validation.
+`--file` is opened by `click.File` during parsing (an existing usage error) but is not *read* until after validation.
+
+**Parse-time errors (review correction R2).** Click reports some usage errors while parsing, before the command body and its error handling run, and three of them echo values: `Got unexpected extra argument (<value>)`, `Invalid value for '--file': '<path>': <reason>` and `No such option: <name>` (for `--jwk=https://…` Click reports `--jwk`, and a token starting with `-` is reported as an option). All are replaced through supported Click extension points, without reading `sys.argv`:
+- the command uses a small `click.Command` subclass with `allow_extra_args=True`. Its `parse_args` calls Click's own and then, if Click left extra arguments in `ctx.args`, raises a fixed usage error: `Got unexpected extra arguments (not shown). Pass at most one TOKEN argument, or use --file or standard input.` It also converts `click.NoSuchOption` into one with the fixed message `No such option (not shown).`, keeping Click's suggestions, which are always existing option names;
+- `--file` uses a `click.File` subclass that converts Click's open failure into `cannot open the file: <strerror>`, taking the operating-system reason (for example `No such file or directory`) from the `OSError` that Click chains, and never the path.
+
+Other parse-time errors already contain only option names (`Option '--verify' does not take a value.`, `Option '--aud' requires an argument.`, the blank-value callback) and are unchanged, as are every success path and every message raised in the command body. The extra-argument check runs at the same point as Click's own check, after options are processed. `JWT_DECODE_DEBUG` never applied to usage errors and still does not, so the sanitised message is shown in debug mode too; the values are the user's own command line.
 
 ### 6. JWKS URL policy
 
@@ -168,8 +174,9 @@ _fetch_jwks(url) -> Any                          # one request, bounded, closed
   | `use` | `key_ops` | Result |
   |---|---|---|
   | absent | absent | signing |
-  | `"sig"` | absent, or valid and contains `"verify"` | signing |
-  | absent | valid and contains `"verify"` | signing |
+  | `"sig"` | absent, `["verify"]` or `["sign", "verify"]` | signing |
+  | absent | `["verify"]` or `["sign", "verify"]` | signing |
+  | `"sig"` or absent | contains `"verify"` and any value other than `"sign"`/`"verify"` | **mixed-purpose** |
   | other string | absent, or valid without `"verify"` | non-signing (ignored) |
   | absent | valid without `"verify"` (including `[]`) | non-signing (ignored) |
   | `"sig"` | valid without `"verify"` | **conflict** |
@@ -177,7 +184,9 @@ _fetch_jwks(url) -> Any                          # one request, bounded, closed
   | not a string | any | **malformed** |
   | any | not a list, a non-string member, or duplicate members | **malformed** |
 
-  Malformed or conflicting metadata on a considered member → a new key-usage message, failing closed even if another candidate exists, because the member's intended role is unknown. Unknown `key_ops` values (for example `"sign"`) are permitted, as RFC 7517 allows; only `verify` is significant. Values are compared exactly (case-sensitive).
+  Malformed, conflicting or mixed-purpose metadata on a considered member → a new key-usage message, failing closed even if another candidate exists, because the member's intended role is unknown. Values are compared exactly (case-sensitive).
+
+  **Mixed-purpose policy (review correction R1).** RFC 7517 §4.3 says unrelated key operations SHOULD NOT be combined and that `use` and `key_ops` SHOULD be consistent; `sign` and `verify` are the related pair. A `key_ops` that contains `verify` may therefore contain only `sign` and `verify`. Anything else (`encrypt`, `decrypt`, `wrapKey`, `unwrapKey`, `deriveKey`, `deriveBits`, or an unregistered value) is rejected, **with or without `use`**: without `use`, `key_ops` is the only statement of purpose, and a key declared for both verification and encryption is just as contradictory. Unregistered values are rejected rather than ignored, because their meaning is unknown and the RFC lets a key's purpose be restricted only, never widened. A `key_ops` without `verify` (for example `["encrypt", "sign"]`) is not a signing key and is ignored as before. The commit at 7ca3a9c accepted `{"use": "sig", "key_ops": ["verify", "encrypt"]}`; an independent review found this.
 - Candidates are the considered members classified as signing.
   - 0 candidates → the existing no-matching-key message.
   - More than 1 → a new ambiguity message (D4).
@@ -304,6 +313,9 @@ The `JwtDecodeError` / boundary / `JWT_DECODE_DEBUG` architecture is unchanged. 
 | `--verify` and `--no-verify` together | `--verify and --no-verify cannot be used together. Use --verify --jwks URL to verify, or --no-verify (the default) to inspect.` | 2 |
 | Verification options without `--verify` | `--aud, --iss require --verify. Add --verify --jwks URL, or remove them.` (the list adapts to the options given) | 2 |
 | Blank option value | Click: `Invalid value for '--aud': must not be empty` | 2 |
+| Unexpected extra arguments | `Got unexpected extra arguments (not shown). Pass at most one TOKEN argument, or use --file or standard input.` | 2 |
+| Unknown option | `No such option (not shown).`, plus Click's suggestion of existing option names when it has one | 2 |
+| `--file` cannot be opened | Click: `Invalid value for '--file': cannot open the file: <strerror>` | 2 |
 | URL policy | `Invalid --jwks URL: <fixed reason from §6>` | 1 |
 | Connection or HTTP status | `Could not retrieve the JWKS from the --jwks URL (connection failed, timed out or returned an HTTP error)` (unchanged) | 1 |
 | Timeout or deadline | `Could not retrieve the JWKS: the request timed out` | 1 |
@@ -315,7 +327,7 @@ The `JwtDecodeError` / boundary / `JWT_DECODE_DEBUG` architecture is unchanged. 
 | No match | `The JWKS does not provide a signing key matching the token's key ID (kid)` (unchanged) | 1 |
 | Duplicate `kid` | `The JWKS contains more than one signing key with the token's key ID (kid)` | 1 |
 | JWK `alg` ≠ token `alg` | `The JWKS key for the token's key ID (kid) is not valid for the token's algorithm` | 1 |
-| Malformed or conflicting `use`/`key_ops` | `The JWKS key for the token's key ID (kid) has invalid key usage metadata (use or key_ops)` | 1 |
+| Malformed, conflicting or mixed-purpose `use`/`key_ops` | `The JWKS key for the token's key ID (kid) has invalid key usage metadata (use or key_ops)` | 1 |
 | Short RSA key | `The JWKS signing key is shorter than the 2048-bit minimum` | 1 |
 | Algorithm not allowlisted | `The token's algorithm is not allowed for JWKS verification` (unchanged text, now also for `none` and before network) | 1 |
 | Missing `kid` | `The token has no key ID (kid), which JWKS verification requires` | 1 |
@@ -347,6 +359,7 @@ Input sources and precedence are unchanged, and positional tokens are kept. `--f
 - **Network guard.** An autouse fixture in `test_jwt_decode.py` replaces `socket.getaddrinfo`, `socket.gethostbyname`, `socket.create_connection`, `socket.socket.connect` and `socket.socket.connect_ex` with functions that *record* the attempt and raise `OSError`. The fixture then asserts at teardown that nothing was recorded, so a test fails even when application error handling catches the `OSError` and exits normally. Raising alone is not enough: the CLI boundary would turn it into an expected failure, and failure-path tests would still pass. Because the fake connection never reaches the socket layer, any real network path, including one introduced by a future refactor, fails loudly. It is installed in group 1, before the dependency upgrade.
 - **Proxy isolation.** The same fixture removes every `*_proxy`/`*_PROXY` environment variable (including `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` in both cases), and replaces `urllib.request.getproxies` and `urllib.request.proxy_bypass` with their `*_environment` variants. This stops urllib from consulting the macOS system proxy configuration (`_scproxy`), so results never depend on the developer's machine. Proxy tests then set `HTTPS_PROXY`/`NO_PROXY` explicitly with `monkeypatch.setenv`.
 - **Proxy tests.** With `HTTPS_PROXY=http://proxy.example.invalid:3128`, the fake records that it was constructed for the proxy host and port with a tunnel to the `--jwks` host and port, consumes a canned `CONNECT` reply (`HTTP/1.1 200 Connection established`) through the real `HTTPConnection._tunnel`, and records the TLS context (`verify_mode == CERT_REQUIRED`, `check_hostname`) and the `server_hostname` the real class would use (the `--jwks` host). Matching tests cover `NO_PROXY` (direct), a direct connection with no proxy, a proxy plus an `http://` URL (rejected, no connection), a proxy plus a redirect (not followed) and a proxy that refuses `CONNECT` (connection message).
+- **Installed entry point (review correction R5).** The packaging tests run the installed `jwt-decode` with a test-only `sitecustomize.py` placed on `PYTHONPATH`. It replaces `socket.getaddrinfo`, `gethostbyname`, `create_connection` and `socket.connect`/`connect_ex` with functions that record the attempt and raise, replaces `urllib.request.getproxies` with the environment-only variant, and replaces `http.client.HTTPSConnection.connect` with one that records the host and installs a fake socket serving a canned JWKS response (or refusing the connection). The real urllib opener, `http.client` parsing, key selection and `jwt.decode` still run. Tests assert the recorded log: one connection to the `--jwks` host and no resolution. This replaces the manual smoke check at 7ca3a9c, which relied on a sandbox-blocked DNS lookup. Actual signature verification of a token signed with an in-memory RSA key is covered through the same mechanism, together with sentinel checks for the parse-time errors.
 - The Phase 3 `sandbox-exec` offline run remains a final gate.
 - Keys are generated in memory (RSA 2048, RSA 1024 for the short-key test, EC P-256). Hosts are `.invalid` or documentation addresses (192.0.2.0/24, 2001:db8::/32). Sentinels are unique strings.
 
@@ -392,6 +405,7 @@ The functions are module-level. The only class remains `JwtDecodeError`. There i
 - **[Risk] RSA-1024 keys are rejected.** → Such keys are below NIST minimums since 2013. D6.
 - **[Risk] `crit` tokens are no longer inspectable after the upgrade.** → They are rare. Documented as a known limitation (D8).
 - **[Risk] The fake connection drifts from real urllib internals.** → It subclasses the real `HTTPSConnection` and overrides only `connect`, and the socket guard catches any bypass.
+- **[Risk] Rejecting mixed-purpose and unregistered `key_ops` breaks an IdP that publishes them.** → Such keys contradict RFC 7517 §4.3 guidance; the failure is explicit and the policy is a single function.
 - **[Risk] DNS stalls are not bounded by the timeout.** → Documented. Handling it would need threads or async, which is disproportionate.
 - **[Trade-off] An application-owned transport (about 80 lines) instead of PyJWKClient.** → This buys explicit limits and single-request semantics without monkeypatching the library.
 - **[Trade-off] Platform.** → Verification will run on macOS arm64 only. No other OS is claimed.
@@ -419,6 +433,18 @@ This is a single branch, `feat/jwt-hardening`, landed as independently green com
 | D11 | Proxy variables | **Approved.** Honour `HTTPS_PROXY`/`NO_PROXY`; proxies cannot bypass URL policy, redirect restriction or TLS verification; tested with isolated mocks | None |
 
 Not in scope and not implemented: making `exp`, `iss` or `aud` mandatory; `strict_aud`; configurable leeway; a private-IP block; any other new CLI feature.
+
+## Review corrections (2026-12-24, after 7ca3a9c)
+
+| ID | Finding | Correction |
+|---|---|---|
+| R1 | `{"use": "sig", "key_ops": ["verify", "encrypt"]}` was accepted | Single-purpose verification keys, with or without `use` (§7) |
+| R2 | Click parse-time errors echoed extra arguments, `--file` paths and unknown option names | Command and `click.File` subclasses with fixed messages (§5, §10) |
+| R3 | README verification example used `<…>` placeholders, unsafe to paste into a shell | Shell-safe `.invalid` example values |
+| R4 | The verification report mentioned a non-existent `--leeway` option and implied DNS resolution was bounded by the socket timeout | The report states that the 5 s timeout covers connect (per address), TLS handshake, send and each read, and that DNS resolution has no timeout |
+| R5 | The installed-command RS256 smoke check relied on a sandbox-blocked DNS lookup | Deterministic packaging tests with an injected offline transport (§12) |
+
+No dependency, CLI feature or Git-utility change is part of these corrections.
 
 ## Open Questions
 

@@ -88,6 +88,7 @@ On any failure, standard output and standard error SHALL NOT contain any of the 
 - decoded claim values;
 - the `--jwks` URL or any part of it;
 - values supplied to `--aud` or `--iss`;
+- other command-line values, including unexpected extra arguments, unknown option names and `--file` paths;
 - authorization headers;
 - JWKS response content or key material;
 - text from third-party exception messages.
@@ -115,6 +116,29 @@ On any failure, standard output and standard error SHALL NOT contain any of the 
 - **THEN** none of the sentinels appears in standard output or standard error
 
 ## ADDED Requirements
+
+### Requirement: Command-line parsing errors do not disclose values
+Usage errors detected while the command line is parsed SHALL be reported through supported Click extension points, with exit status 2 and no argument or option value in standard output or standard error. Messages SHALL keep the option name and an actionable reason. Successful invocations, existing usage messages that contain no values and the `JWT_DECODE_DEBUG` behaviour SHALL be unchanged. The command line SHALL NOT be parsed manually.
+
+#### Scenario: Unexpected extra arguments
+- **WHEN** `jwt-decode` is run with a sentinel as a second positional argument
+- **THEN** standard error says that unexpected extra arguments were given and how to pass a token, without the sentinel, standard output is empty and the exit status is 2
+
+#### Scenario: Token file cannot be opened
+- **WHEN** `--file` names a missing file, a directory or an unreadable file whose path contains a sentinel
+- **THEN** standard error is `Error: Invalid value for '--file': cannot open the file: <operating-system reason>`, without the path, and the exit status is 2
+
+#### Scenario: Unknown option
+- **WHEN** an unknown option containing a sentinel is given, as a long, short or `--name=value` option
+- **THEN** standard error says that no such option exists and may suggest existing option names, without the sentinel, and the exit status is 2
+
+#### Scenario: Option misuse
+- **WHEN** a flag is given a value with `=` or a value option has no value, with a sentinel elsewhere on the command line
+- **THEN** the usage error names only the option, and the exit status is 2
+
+#### Scenario: Installed entry point
+- **WHEN** the installed `jwt-decode` command is run with these invocations
+- **THEN** its standard output and standard error match the in-process results and contain no sentinel
 
 ### Requirement: Inspection warning
 After every successful inspection, the command SHALL write exactly one line to standard error: `WARNING: Signature not verified. Do not trust these claims.` The line SHALL contain no terminal control sequences, and no option SHALL suppress it. It SHALL NOT be written when the command fails, when help is shown, or after successful verification. Standard output SHALL be unchanged by the warning.
@@ -294,10 +318,10 @@ In verification mode, the token header SHALL be checked before the JWKS is reque
 - **THEN** the only URL requested is the `--jwks` URL
 
 ### Requirement: JWK key usage metadata
-For each JWKS member whose `kid` equals the token's `kid`, the optional `use` and `key_ops` members SHALL be checked. When present, `use` SHALL be a string and `key_ops` an array of distinct strings. The key is a signing key when `use` is `sig` or `key_ops` contains `verify`, or when neither member is present. When both are present they SHALL agree. A matching member with malformed or conflicting metadata SHALL fail verification with a fixed key-usage message.
+For each JWKS member whose `kid` equals the token's `kid`, the optional `use` and `key_ops` members SHALL be checked (RFC 7517 sections 4.2 and 4.3). When present, `use` SHALL be a string and `key_ops` an array of distinct strings. The key is a signing key when `use` is `sig` or `key_ops` contains `verify`, or when neither is present. When both are present they SHALL agree. Malformed or conflicting metadata on a matching member SHALL fail verification with a fixed key-usage message.
 
 #### Scenario: Valid key usage metadata
-- **WHEN** the matching key has `use` `sig`, `key_ops` `["verify"]`, both of these, or neither
+- **WHEN** the matching key has `use` `sig`, `key_ops` `["verify"]` or `["sign", "verify"]`, `use` `sig` with either of these `key_ops`, or neither member
 - **THEN** verification succeeds
 
 #### Scenario: Non-signing key is not used
@@ -311,6 +335,22 @@ For each JWKS member whose `kid` equals the token's `kid`, the optional `use` an
 #### Scenario: Conflicting key usage metadata
 - **WHEN** the matching key has `use` `sig` with `key_ops` lacking `verify`, or `use` `enc` with `key_ops` containing `verify`
 - **THEN** standard error is a single `Error:` line saying the key's usage metadata is invalid, and the exit status is 1
+
+### Requirement: Verification keys are single-purpose
+A matching JWKS member whose `key_ops` contains `verify` SHALL contain no operation other than `sign` and `verify`, whether or not `use` is present (RFC 7517 section 4.3: unrelated operations SHOULD NOT be combined). Any other value, including encryption, decryption, key-wrapping, key-agreement and unregistered operations, SHALL fail verification with the fixed key-usage message. Members with other `kid` values SHALL NOT be examined.
+
+#### Scenario: Signature key with contradictory operations
+- **WHEN** the matching key has `use` `sig` and `key_ops` containing `verify` together with `encrypt`, `decrypt`, `wrapKey`, `unwrapKey`, `deriveKey` or `deriveBits`
+- **THEN** standard error is the key-usage message and the exit status is 1
+
+#### Scenario: Mixed-purpose operations without use
+- **WHEN** the matching key has no `use` and `key_ops` containing `verify` together with any operation other than `sign`
+- **THEN** standard error is the key-usage message and the exit status is 1
+
+#### Scenario: Mixed-purpose unrelated key
+- **GIVEN** a key with another `kid` whose `key_ops` is `["verify", "encrypt"]`
+- **WHEN** a token is verified against the single valid key with its own `kid`
+- **THEN** verification succeeds
 
 ### Requirement: Signing key selection
 The key SHALL be the single JWKS signing key whose `kid` equals the token's `kid`; other members SHALL be ignored. No match SHALL fail with the no-matching-key message, and several with a fixed ambiguity message. A key whose declared `alg` differs from the token's SHALL be rejected; a key without `alg` is accepted for any compatible supported algorithm. The key SHALL be bound to the token's algorithm. RSA keys shorter than 2048 bits SHALL be rejected.

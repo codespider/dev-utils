@@ -40,12 +40,13 @@ Status: approved by the owner on 2026-12-24 with the decisions recorded in desig
   - responses are always closed;
   - `HTTPS_PROXY`/`NO_PROXY` are still honoured, through a `CONNECT` tunnel with TLS verified against the `--jwks` host, so a proxy cannot bypass the URL policy, the redirect restriction or certificate verification.
 - **Pre-network token checks.** In verification mode the token's `alg` must be in the application-owned allowlist and its `kid` must be a non-empty string before anything is fetched. `jku`, `x5u`, `jwk` and `x5c` header values are never used.
-- **Explicit key selection.** Exactly one signing key in the JWKS must match the `kid`; unrelated duplicate identifiers do not matter. Key usage metadata is enforced: `use`, when present, must be `sig`; `key_ops`, when present, must be a valid array containing `verify`; malformed or conflicting metadata is rejected; keys without these fields are still accepted. If the key declares an `alg`, it must equal the token's `alg`. The key is then bound to that algorithm through PyJWT's `PyJWK`. RSA keys shorter than 2048 bits are rejected.
+- **Explicit key selection.** Exactly one signing key in the JWKS must match the `kid`; unrelated duplicate identifiers do not matter. Key usage metadata is enforced: `use`, when present, must be `sig`; `key_ops`, when present, must be a valid array containing `verify` and no operation other than `sign` and `verify`, with or without `use` (single-purpose keys, RFC 7517 §4.3); malformed, conflicting or mixed-purpose metadata is rejected; keys without these fields are still accepted. If the key declares an `alg`, it must equal the token's `alg`. The key is then bound to that algorithm through PyJWT's `PyJWK`. RSA keys shorter than 2048 bits are rejected.
 - **Dependency upgrades.** The PyJWT floor is raised to `pyjwt[crypto]>=2.15.1`. The lockfile is updated with `uv lock --upgrade-package` for `pyjwt` and `cryptography` only.
 - **Error messages.** New fixed, actionable messages cover the new failure modes. All JWKS retrieval failures keep the `Error: Could not retrieve the JWKS` prefix and exit 1. The `JWT_DECODE_DEBUG=1` behaviour is unchanged.
+- **Command-line confidentiality.** Usage errors that Click raises while parsing, before the command's own error handling, no longer echo unexpected extra arguments, `--file` paths or unknown option names. They keep exit 2, the option names and an actionable reason, through a `click.Command` subclass and a `click.File` subclass (no manual `sys.argv` parsing).
 - **Documentation.** The README JWT section gains:
   - an inspection-versus-verification table;
-  - stdin-first examples with synthetic placeholders;
+  - stdin-first examples with shell-safe `.invalid` example values;
   - the network limits;
   - the compatibility notes;
   - the security limitations.
@@ -62,7 +63,7 @@ None. All behaviour belongs to the existing `jwt-decoding` capability.
   - inspection now warns, and verification-only options are rejected rather than ignored;
   - the JWKS URL policy and transport limits are specified;
   - the pre-network token checks and key-selection rules are specified;
-  - the sanitised-message and confidentiality requirements are extended to the new failure modes.
+  - the sanitised-message and confidentiality requirements are extended to the new failure modes and to Click's parse-time usage errors.
 
 `tool-packaging` and `developer-tooling` are unchanged. Runtime dependencies remain exactly `click` and `pyjwt[crypto]`, and the default tests remain offline. Only the existing requirements are re-verified.
 
