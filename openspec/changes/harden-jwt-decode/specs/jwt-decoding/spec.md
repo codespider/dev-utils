@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Inspection mode does not verify
-Without `--verify`, the command SHALL decode the header and payload without verifying the signature or validating expiry, not-before, audience or issuer. It SHALL NOT perform any network access, JWKS retrieval or issuer discovery. Unsigned and expired tokens SHALL remain inspectable. A token whose header lists critical parameters (`crit`) that PyJWT does not support SHALL be rejected with `Error: Invalid token` and exit status 1, in inspection as in verification.
+Without `--verify`, the command SHALL decode the header and payload without verifying the signature or validating expiry, not-before, audience or issuer. It SHALL NOT perform any network access, JWKS retrieval or issuer discovery. Unsigned and expired tokens SHALL remain inspectable. A token whose header lists critical parameters (`crit`) that PyJWT does not support, or whose `kid` is not a string, SHALL be rejected with `Error: Invalid token` and exit status 1, in inspection as in verification.
 
 #### Scenario: Unknown critical header is rejected
 - **WHEN** a token whose header has `crit` `["x-unknown"]` is decoded without `--verify`
@@ -282,8 +282,12 @@ In verification mode, the token header SHALL be checked before the JWKS is reque
 - **THEN** standard error is `Error: The token's algorithm is not allowed for JWKS verification`, no JWKS request is made and the exit status is 1
 
 #### Scenario: Token without a key ID
-- **WHEN** a token without a `kid`, or with a non-string or empty `kid`, is verified
+- **WHEN** a token without a `kid`, or with an empty `kid`, is verified
 - **THEN** standard error is a single `Error:` line saying JWKS verification requires a key ID, no JWKS request is made and the exit status is 1
+
+#### Scenario: Token with a non-string key ID
+- **WHEN** a token whose `kid` is not a string is verified or inspected
+- **THEN** PyJWT's header validation rejects it, standard error is `Error: Invalid token`, no JWKS request is made and the exit status is 1
 
 #### Scenario: Token-supplied key locations are ignored
 - **WHEN** a token whose header contains `jku` and `x5u` URLs is verified with `--jwks <url>`

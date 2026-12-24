@@ -13,6 +13,7 @@ test at teardown if one was made, even when the application caught the error.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import http.client
 import io
@@ -24,6 +25,7 @@ import ssl
 import time
 import urllib.error
 import urllib.request
+import warnings
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,8 +34,9 @@ from typing import IO, Any
 import jwt
 import pytest
 from click.testing import CliRunner
-from cryptography.hazmat.primitives.asymmetric import rsa
-from jwt.algorithms import RSAAlgorithm
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from jwt.algorithms import ECAlgorithm, RSAAlgorithm
+from jwt.warnings import InsecureKeyLengthWarning
 
 import jwt_util
 
@@ -85,25 +88,75 @@ def assert_expected_failure(result: Result, *secrets: str) -> None:
     assert result.stderr.startswith("Error: ")
     assert result.stderr.count("\n") == 1, result.stderr
     assert "Traceback" not in result.stderr
+    assert "WARNING" not in result.stderr
     for secret in secrets:
         assert secret not in result.stderr
 
 
+def b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def raw_token(header: dict[str, Any], claims: Any, signature: bytes = b"sig") -> str:
+    """A token with an arbitrary header and an unverifiable signature."""
+    parts = (json.dumps(header).encode(), json.dumps(claims).encode(), signature)
+    return ".".join(b64url(part) for part in parts)
+
+
 @dataclass(frozen=True)
 class KeyPair:
-    private: rsa.RSAPrivateKey
+    private: rsa.RSAPrivateKey | ec.EllipticCurvePrivateKey
     jwk: dict[str, Any]
 
-    def sign(self, payload: dict[str, Any], kid: str | None = "k1") -> str:
-        headers = {"kid": kid} if kid is not None else None
-        return jwt.encode(payload, self.private, algorithm="RS256", headers=headers)
+    def sign(
+        self,
+        payload: Any,
+        kid: str | None = "k1",
+        *,
+        alg: str = "RS256",
+        headers: dict[str, Any] | None = None,
+    ) -> str:
+        """Sign any JSON payload, including claims PyJWT refuses to encode."""
+        all_headers = dict(headers or {})
+        if kid is not None:
+            all_headers["kid"] = kid
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", InsecureKeyLengthWarning)
+            return jwt.PyJWS().encode(
+                json.dumps(payload).encode(),
+                self.private,
+                algorithm=alg,
+                headers=all_headers or None,
+            )
+
+
+def _rsa_pair(bits: int = 2048, **members: Any) -> KeyPair:
+    private = rsa.generate_private_key(public_exponent=65537, key_size=bits)
+    jwk = RSAAlgorithm.to_jwk(private.public_key(), as_dict=True)
+    jwk.update(members)
+    return KeyPair(private, jwk)
 
 
 @pytest.fixture(scope="module")
 def keys() -> KeyPair:
-    private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    jwk = RSAAlgorithm.to_jwk(private.public_key(), as_dict=True)
-    jwk.update(kid="k1", use="sig", alg="RS256")
+    return _rsa_pair(kid="k1", use="sig", alg="RS256")
+
+
+@pytest.fixture(scope="module")
+def other_keys() -> KeyPair:
+    return _rsa_pair(kid="k1")
+
+
+@pytest.fixture(scope="module")
+def short_keys() -> KeyPair:
+    return _rsa_pair(1024, kid="k1")
+
+
+@pytest.fixture(scope="module")
+def ec_keys() -> KeyPair:
+    private = ec.generate_private_key(ec.SECP256R1())
+    jwk = ECAlgorithm.to_jwk(private.public_key(), as_dict=True)
+    jwk.update(kid="k1")
     return KeyPair(private, jwk)
 
 
@@ -986,7 +1039,6 @@ MALFORMED = (
     "Error: Malformed token: expected three base64url-encoded segments "
     "with a JSON header and payload\n"
 )
-JWKS_URL_INVALID = "Error: Invalid --jwks URL\n"
 URL_CHARS = "Error: Invalid --jwks URL: it contains characters that are not allowed\n"
 URL_MALFORMED = "Error: Invalid --jwks URL: it is malformed\n"
 URL_SCHEME = "Error: Invalid --jwks URL: only https:// URLs are supported\n"
@@ -1006,6 +1058,20 @@ JWKS_UNREACHABLE = (
 )
 JWKS_NOT_JSON = "Error: The JWKS response is not valid JSON\n"
 JWKS_KEY_SET = "Error: The JWKS response does not contain a usable key set\n"
+ALGORITHM = "Error: The token's algorithm is not allowed for JWKS verification\n"
+NO_KID = "Error: The token has no key ID (kid), which JWKS verification requires\n"
+AMBIGUOUS = (
+    "Error: The JWKS contains more than one signing key with the token's key ID (kid)\n"
+)
+MISMATCH = (
+    "Error: The JWKS key for the token's key ID (kid) is not valid for the "
+    "token's algorithm\n"
+)
+KEY_USAGE = (
+    "Error: The JWKS key for the token's key ID (kid) has invalid key usage "
+    "metadata (use or key_ops)\n"
+)
+SHORT_KEY = "Error: The JWKS signing key is shorter than the 2048-bit minimum\n"
 JWKS_NO_KEY = (
     "Error: The JWKS does not provide a signing key matching the token's key ID (kid)\n"
 )
@@ -1089,9 +1155,20 @@ def test_verification_failure_messages(
     assert result.exit_code == 1
 
 
-def test_unknown_key_message(keys: KeyPair, jwks: dict[str, Any]) -> None:
-    for token in (keys.sign(valid_claims(), kid="other"), unsigned(valid_claims())):
-        assert run("--verify", "--jwks", JWKS_URL, token).stderr == JWKS_NO_KEY
+def test_unknown_key_message(
+    keys: KeyPair, jwks: dict[str, Any], https: FakeNetwork
+) -> None:
+    token = keys.sign(valid_claims(), kid="other")
+    assert run("--verify", "--jwks", JWKS_URL, token).stderr == JWKS_NO_KEY
+    assert len(https.requests) == 1  # no refresh on an unknown kid
+
+
+def test_unsigned_token_gets_the_algorithm_message(
+    jwks: dict[str, Any], https: FakeNetwork
+) -> None:
+    result = run("--verify", "--jwks", JWKS_URL, unsigned(valid_claims()))
+    assert result.stderr == ALGORITHM
+    assert https.connections == []
 
 
 def test_tampered_signature_message(keys: KeyPair, jwks: dict[str, Any]) -> None:
@@ -1102,7 +1179,7 @@ def test_tampered_signature_message(keys: KeyPair, jwks: dict[str, Any]) -> None
     assert result.stderr == "Error: Signature verification failed\n"
 
 
-def test_disallowed_algorithm_message(jwks: dict[str, Any]) -> None:
+def test_disallowed_algorithm_message(jwks: dict[str, Any], https: FakeNetwork) -> None:
     # A symmetric JWK paired with an HS256 token: the policy still only
     # accepts RS/ES/PS algorithms, so verification must refuse it.
     jwks["keys"] = [
@@ -1115,9 +1192,8 @@ def test_disallowed_algorithm_message(jwks: dict[str, Any]) -> None:
         headers={"kid": "k1"},
     )
     result = run("--verify", "--jwks", JWKS_URL, "--aud", "a", token)
-    assert result.stderr == (
-        "Error: The token's algorithm is not allowed for JWKS verification\n"
-    )
+    assert result.stderr == ALGORITHM
+    assert https.connections == []
 
 
 @pytest.mark.parametrize(
@@ -1129,7 +1205,10 @@ def test_disallowed_algorithm_message(jwks: dict[str, Any]) -> None:
         ({"keys": ["not", "an", "object"]}, JWKS_KEY_SET),
         ({"keys": [{"kty": "RSA", "n": "AA", "e": "AQAB", "kid": "k1"}]}, JWKS_KEY_SET),
         ({"keys": [{"kty": "RSA", "n": 5, "e": "AQAB", "kid": "k1"}]}, JWKS_KEY_SET),
-        (["top", "level", "list"], JWKS_NO_KEY),
+        ({"keys": {}}, JWKS_KEY_SET),
+        ({"keys": None}, JWKS_KEY_SET),
+        (["top", "level", "list"], JWKS_KEY_SET),
+        ("a string", JWKS_KEY_SET),
     ],
     ids=[
         "empty-keys",
@@ -1138,7 +1217,10 @@ def test_disallowed_algorithm_message(jwks: dict[str, Any]) -> None:
         "keys-not-objects",
         "rsa-invalid-numbers",
         "rsa-non-string-member",
+        "keys-empty-object",
+        "keys-null",
         "not-an-object",
+        "string",
     ],
 )
 def test_malformed_jwks_messages(
@@ -1305,19 +1387,13 @@ def test_unreachable_jwks_url_query_is_not_echoed(
 
 
 def _retrieval_errors() -> list[tuple[BaseException, str]]:
-    import http.client
-
     from jwt import exceptions as e
 
     headers = http.client.HTTPMessage()
     headers["Authorization"] = f"Bearer {SENTINEL}"
     return [
         (e.PyJWKClientConnectionError(SENTINEL), JWKS_UNREACHABLE),
-        (e.PyJWKClientError(SENTINEL), JWKS_NO_KEY),
-        (e.PyJWKSetError(SENTINEL), JWKS_KEY_SET),
-        (e.PyJWKError(SENTINEL), JWKS_KEY_SET),
-        (e.InvalidKeyError(SENTINEL), JWKS_KEY_SET),
-        (e.DecodeError(SENTINEL), MALFORMED),
+        (e.PyJWKClientError(SENTINEL), JWKS_KEY_SET),
         (urllib.error.URLError(SENTINEL), JWKS_UNREACHABLE),
         (
             urllib.error.HTTPError(
@@ -1326,13 +1402,12 @@ def _retrieval_errors() -> list[tuple[BaseException, str]]:
             JWKS_UNREACHABLE,
         ),
         (ConnectionResetError(SENTINEL), JWKS_UNREACHABLE),
+        (TimeoutError(SENTINEL), JWKS_UNREACHABLE),
         (http.client.IncompleteRead(SENTINEL.encode()), JWKS_UNREACHABLE),
-        (http.client.InvalidURL(SENTINEL), JWKS_URL_INVALID),
+        (http.client.InvalidURL(SENTINEL), JWKS_UNREACHABLE),
         (json.JSONDecodeError(SENTINEL, SENTINEL, 0), JWKS_NOT_JSON),
         (UnicodeDecodeError("utf-8", SENTINEL.encode(), 0, 1, SENTINEL), JWKS_NOT_JSON),
-        (ValueError(SENTINEL), JWKS_KEY_SET),
-        (TypeError(SENTINEL), JWKS_KEY_SET),
-        (AttributeError(SENTINEL), JWKS_KEY_SET),
+        (RecursionError(SENTINEL), JWKS_NOT_JSON),
     ]
 
 
@@ -1344,13 +1419,53 @@ def _retrieval_errors() -> list[tuple[BaseException, str]]:
 def test_jwks_retrieval_errors_are_sanitised(
     monkeypatch: pytest.MonkeyPatch, keys: KeyPair, error: BaseException, expected: str
 ) -> None:
-    def raiser(self: jwt.PyJWKClient, token: str) -> None:
+    def raiser(self: jwt.PyJWKClient) -> None:
         raise error
 
-    monkeypatch.setattr(jwt.PyJWKClient, "get_signing_key_from_jwt", raiser)
+    monkeypatch.setattr(jwt.PyJWKClient, "fetch_data", raiser)
     result = run("--verify", "--jwks", JWKS_URL, keys.sign(valid_claims()))
     assert result.stderr == expected
     assert_no_leak(result, SENTINEL)
+
+
+def _key_loading_errors() -> list[BaseException]:
+    from jwt import exceptions as e
+
+    return [
+        e.PyJWKError(SENTINEL),
+        e.InvalidKeyError(SENTINEL),
+        ValueError(SENTINEL),
+        TypeError(SENTINEL),
+    ]
+
+
+@pytest.mark.parametrize("error", _key_loading_errors(), ids=lambda v: type(v).__name__)
+def test_key_loading_errors_are_sanitised(
+    monkeypatch: pytest.MonkeyPatch,
+    keys: KeyPair,
+    jwks: dict[str, Any],
+    error: BaseException,
+) -> None:
+    def raiser(*args: object, **kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(jwt, "PyJWK", raiser)
+    result = run("--verify", "--jwks", JWKS_URL, keys.sign(valid_claims()))
+    assert result.stderr == JWKS_KEY_SET
+    assert_no_leak(result, SENTINEL)
+
+
+def test_header_decoding_errors_are_sanitised(
+    monkeypatch: pytest.MonkeyPatch, keys: KeyPair, https: FakeNetwork
+) -> None:
+    def raiser(token: str) -> None:
+        raise jwt.DecodeError(SENTINEL)
+
+    monkeypatch.setattr(jwt, "get_unverified_header", raiser)
+    result = run("--verify", "--jwks", JWKS_URL, keys.sign(valid_claims()))
+    assert result.stderr == MALFORMED
+    assert_no_leak(result, SENTINEL)
+    assert https.connections == []
 
 
 def _verification_errors() -> list[tuple[BaseException, str]]:
@@ -1417,6 +1532,327 @@ def test_token_with_sentinel_is_not_echoed() -> None:
     result = run(token)
     assert result.stderr == MALFORMED
     assert_no_leak(result, SENTINEL)
+
+
+# ---- token header checks and key selection ---------------------------------
+
+
+def verify(token: str, *extra: str) -> Result:
+    return run("--verify", "--jwks", JWKS_URL, *extra, token)
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        {"alg": "none", "kid": "k1"},
+        {"alg": "HS256", "kid": "k1"},
+        {"alg": "EdDSA", "kid": "k1"},
+        {"alg": "rs256", "kid": "k1"},
+        {"kid": "k1"},
+        {"alg": 5, "kid": "k1"},
+    ],
+    ids=["none", "hs256", "eddsa", "lowercase", "missing", "non-string"],
+)
+def test_disallowed_algorithm_is_rejected_before_retrieval(
+    jwks: dict[str, Any], https: FakeNetwork, header: dict[str, Any]
+) -> None:
+    token = raw_token(header, valid_claims())
+    result = verify(token)
+    assert result.stderr == ALGORITHM
+    assert_expected_failure(result, token)
+    assert https.connections == []
+
+
+@pytest.mark.parametrize("kid", [None, ""], ids=["missing", "empty"])
+def test_missing_kid_is_rejected_before_retrieval(
+    jwks: dict[str, Any], https: FakeNetwork, kid: str | None
+) -> None:
+    header: dict[str, Any] = {"alg": "RS256"}
+    if kid is not None:
+        header["kid"] = kid
+    result = verify(raw_token(header, valid_claims()))
+    assert result.stderr == NO_KID
+    assert_expected_failure(result)
+    assert https.connections == []
+
+
+@pytest.mark.parametrize(
+    "kid", [5, ["k1"], {"k": 1}], ids=["integer", "list", "object"]
+)
+def test_non_string_kid_is_rejected_by_header_validation(
+    jwks: dict[str, Any], https: FakeNetwork, kid: Any
+) -> None:
+    # PyJWT >= 2.15 rejects a non-string kid while parsing the header, in
+    # verification and inspection alike, so no request is made (D7, D8).
+    for args in (["--verify", "--jwks", JWKS_URL], []):
+        alg = "RS256" if args else "none"
+        result = run(*args, raw_token({"alg": alg, "kid": kid}, valid_claims()))
+        assert result.stderr == "Error: Invalid token\n"
+        assert_expected_failure(result)
+    assert https.connections == []
+
+
+def test_token_supplied_key_locations_are_ignored(
+    keys: KeyPair, jwks: dict[str, Any], https: FakeNetwork
+) -> None:
+    token = keys.sign(
+        valid_claims(),
+        headers={
+            "jku": "https://attacker.example.invalid/jwks",
+            "x5u": "https://attacker.example.invalid/cert.pem",
+        },
+    )
+    result = verify(token, "--aud", "a")
+    assert result.exit_code == 0, result
+    assert [c.host for c in https.connections] == ["jwks.example.invalid"]
+    assert len(https.requests) == 1
+
+
+def _with(jwk: dict[str, Any], drop: tuple[str, ...] = (), **members: Any) -> Any:
+    updated = {k: v for k, v in jwk.items() if k not in drop}
+    updated.update(members)
+    return updated
+
+
+def test_duplicate_signing_kid_is_ambiguous(
+    keys: KeyPair, other_keys: KeyPair, jwks: dict[str, Any]
+) -> None:
+    jwks["keys"] = [keys.jwk, other_keys.jwk]
+    result = verify(keys.sign(valid_claims()), "--aud", "a")
+    assert result.stderr == AMBIGUOUS
+    assert_expected_failure(result)
+
+
+def test_unrelated_duplicate_identifiers_do_not_block(
+    keys: KeyPair, other_keys: KeyPair, jwks: dict[str, Any]
+) -> None:
+    jwks["keys"] = [
+        _with(other_keys.jwk, drop=("alg", "key_ops"), use="enc"),
+        keys.jwk,
+        _with(other_keys.jwk, kid="dup"),
+        _with(other_keys.jwk, kid="dup"),
+        _with(other_keys.jwk, drop=("use",), kid="k1", key_ops=["encrypt"]),
+    ]
+    result = verify(keys.sign(valid_claims()), "--aud", "a")
+    assert result.exit_code == 0, result
+    assert result.stderr == ""
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        {"use": "enc"},
+        {"key_ops": ["encrypt", "wrapKey"]},
+        {"key_ops": []},
+        {"use": "enc", "key_ops": ["encrypt"]},
+        {"use": "SIG"},
+    ],
+    ids=["use-enc", "key-ops-encrypt", "key-ops-empty", "both-enc", "use-uppercase"],
+)
+def test_non_signing_key_is_not_used(
+    keys: KeyPair, jwks: dict[str, Any], members: dict[str, Any]
+) -> None:
+    jwks["keys"] = [_with(keys.jwk, drop=("use", "key_ops"), **members)]
+    result = verify(keys.sign(valid_claims()), "--aud", "a")
+    assert result.stderr == JWKS_NO_KEY
+    assert_expected_failure(result)
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        {"use": "sig"},
+        {"key_ops": ["verify"]},
+        {"use": "sig", "key_ops": ["verify"]},
+        {"key_ops": ["sign", "verify"]},
+        {},
+    ],
+    ids=["use-sig", "key-ops-verify", "both", "sign-and-verify", "neither"],
+)
+def test_valid_key_usage_metadata(
+    keys: KeyPair, jwks: dict[str, Any], members: dict[str, Any]
+) -> None:
+    jwks["keys"] = [_with(keys.jwk, drop=("use", "key_ops"), **members)]
+    result = verify(keys.sign(valid_claims()), "--aud", "a")
+    assert result.exit_code == 0, result
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        {"use": 5},
+        {"use": None},
+        {"use": ["sig"]},
+        {"key_ops": "verify"},
+        {"key_ops": None},
+        {"key_ops": ["verify", 5]},
+        {"key_ops": ["verify", "verify"]},
+        {"use": "sig", "key_ops": ["sign"]},
+        {"use": "sig", "key_ops": []},
+        {"use": "enc", "key_ops": ["verify"]},
+    ],
+    ids=[
+        "use-integer",
+        "use-null",
+        "use-list",
+        "key-ops-string",
+        "key-ops-null",
+        "key-ops-non-string",
+        "key-ops-duplicate",
+        "conflict-sig-without-verify",
+        "conflict-sig-empty-ops",
+        "conflict-enc-with-verify",
+    ],
+)
+def test_malformed_or_conflicting_key_usage_is_rejected(
+    keys: KeyPair, other_keys: KeyPair, jwks: dict[str, Any], members: dict[str, Any]
+) -> None:
+    # Fails closed even when another usable key carries the same kid.
+    jwks["keys"] = [
+        _with(other_keys.jwk, drop=("use", "key_ops"), **members),
+        keys.jwk,
+    ]
+    result = verify(keys.sign(valid_claims()), "--aud", "a")
+    assert result.stderr == KEY_USAGE
+    assert_expected_failure(result)
+
+
+@pytest.mark.parametrize("declared", ["RS256", "PS384", 5, None])
+def test_declared_key_algorithm_must_match(
+    keys: KeyPair, jwks: dict[str, Any], declared: Any
+) -> None:
+    jwks["keys"] = [_with(keys.jwk, alg=declared)]
+    result = verify(keys.sign(valid_claims(), alg="PS256"), "--aud", "a")
+    assert result.stderr == MISMATCH
+    assert_expected_failure(result)
+
+
+@pytest.mark.parametrize("alg", ["PS256", "PS384", "PS512", "RS384", "RS512"])
+def test_rsa_key_without_alg_accepts_allowlisted_rsa_algorithms(
+    keys: KeyPair, jwks: dict[str, Any], alg: str
+) -> None:
+    jwks["keys"] = [_with(keys.jwk, drop=("alg",))]
+    result = verify(keys.sign(valid_claims(), alg=alg), "--aud", "a")
+    assert result.exit_code == 0, result
+    assert json.loads(result.stdout.split("\n\n")[0].split("\n", 1)[1])["alg"] == alg
+
+
+def test_ec_key_verifies_es256(ec_keys: KeyPair, jwks: dict[str, Any]) -> None:
+    jwks["keys"] = [ec_keys.jwk]
+    result = verify(ec_keys.sign(valid_claims(), alg="ES256"), "--aud", "a")
+    assert result.exit_code == 0, result
+    assert result.stderr == ""
+
+
+def test_key_type_must_fit_the_algorithm(
+    keys: KeyPair, ec_keys: KeyPair, jwks: dict[str, Any]
+) -> None:
+    jwks["keys"] = [_with(keys.jwk, drop=("alg",))]
+    result = verify(ec_keys.sign(valid_claims(), alg="ES256"), "--aud", "a")
+    assert result.stderr == MISMATCH
+    assert_expected_failure(result)
+
+
+def test_ec_key_on_another_curve_is_rejected(
+    ec_keys: KeyPair, jwks: dict[str, Any]
+) -> None:
+    other = ec.generate_private_key(ec.SECP384R1())
+    jwks["keys"] = [
+        _with(ECAlgorithm.to_jwk(other.public_key(), as_dict=True), kid="k1")
+    ]
+    result = verify(ec_keys.sign(valid_claims(), alg="ES256"), "--aud", "a")
+    assert_expected_failure(result)
+
+
+def test_short_rsa_key_is_rejected(short_keys: KeyPair, jwks: dict[str, Any]) -> None:
+    jwks["keys"] = [short_keys.jwk]
+    result = verify(short_keys.sign(valid_claims()), "--aud", "a")
+    assert result.stderr == SHORT_KEY
+    assert "InsecureKeyLengthWarning" not in result.stderr
+    assert_expected_failure(result)
+
+
+def test_malformed_unrelated_keys_do_not_block(
+    keys: KeyPair, jwks: dict[str, Any]
+) -> None:
+    jwks["keys"] = [
+        "junk",
+        {"kty": "RSA", "n": "AA", "e": "AQAB", "kid": "other"},
+        {"kid": "other", "use": 5},
+        keys.jwk,
+    ]
+    result = verify(keys.sign(valid_claims()), "--aud", "a")
+    assert result.exit_code == 0, result
+
+
+# ---- registered claims during verification -----------------------------------
+
+
+@pytest.mark.parametrize(
+    ("claims", "extra", "expected"),
+    [
+        (
+            valid_claims(iat=int(time.time()) + 3600),
+            ["--aud", "a"],
+            "The token is not yet valid (nbf or iat is in the future)",
+        ),
+        (
+            {k: v for k, v in valid_claims().items() if k != "iss"},
+            ["--aud", "a", "--iss", ISSUER],
+            "The token is missing the required 'iss' claim",
+        ),
+        (
+            valid_claims(iss=5),
+            ["--aud", "a", "--iss", ISSUER],
+            "Invalid issuer: the token's issuer does not match --iss",
+        ),
+        (valid_claims(sub=5), ["--aud", "a"], "Invalid token"),
+        (valid_claims(jti=["x"]), ["--aud", "a"], "Invalid token"),
+        (valid_claims(exp=[1]), ["--aud", "a"], MALFORMED[len("Error: ") : -1]),
+    ],
+    ids=[
+        "iat-future",
+        "missing-iss",
+        "non-string-iss",
+        "non-string-sub",
+        "non-string-jti",
+        "exp-list",
+    ],
+)
+def test_claim_failures_have_fixed_messages(
+    keys: KeyPair,
+    jwks: dict[str, Any],
+    claims: dict[str, Any],
+    extra: list[str],
+    expected: str,
+) -> None:
+    claims = {**claims, "name": SENTINEL}
+    token = keys.sign(claims)
+    result = verify(token, *extra)
+    assert result.stderr == f"Error: {expected}\n"
+    assert_expected_failure(result, SENTINEL, token)
+
+
+def test_optional_claims_stay_optional(keys: KeyPair, jwks: dict[str, Any]) -> None:
+    result = verify(keys.sign({}))
+    assert result.exit_code == 0, result
+    assert result.stderr == ""
+
+
+def test_failed_verification_never_falls_back_to_inspection(
+    keys: KeyPair, jwks: dict[str, Any]
+) -> None:
+    token = keys.sign(valid_claims(exp=int(time.time()) - 600, name=SENTINEL))
+    result = verify(token, "--aud", "a")
+    assert result.stderr == "Error: Signature has expired\n"
+    assert_expected_failure(result, SENTINEL, "user-1")
+
+
+def test_unknown_critical_header_cannot_be_inspected() -> None:
+    token = unsigned({"sub": SENTINEL}, headers={"crit": ["x-unknown"], "x-unknown": 1})
+    result = run(token)
+    assert result.stderr == "Error: Invalid token\n"
+    assert_expected_failure(result, SENTINEL)
 
 
 # ---- unexpected errors and debug diagnostics --------------------------------

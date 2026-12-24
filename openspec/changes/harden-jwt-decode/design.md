@@ -206,7 +206,7 @@ jwt.decode(
 **Pre-network header checks** (`_check_header_for_jwks(token) -> tuple[alg, kid]`):
 - Call `jwt.get_unverified_header`. Errors → the existing malformed-token message.
 - `alg` must be a `str` in `VERIFY_ALGORITHMS`, otherwise the existing "algorithm is not allowed" message.
-- `kid` must be a non-empty `str`, otherwise a new message (D7).
+- `kid` must be a non-empty `str`, otherwise a new message (D7). PyJWT ≥ 2.15 already rejects a non-string `kid` inside `get_unverified_header` with `InvalidTokenError` (shown as `Error: Invalid token`, also in inspection); that is accepted like the `crit` behaviour (D8) rather than re-parsing the header ourselves. Missing and empty `kid` values reach our check and get the specific message. Either way, nothing is fetched.
 - `jku`, `x5u`, `jwk` and `x5c` are never read.
 
 **Proxies (D11).** `ProxyHandler()` with no arguments reads proxies exactly as `urlopen` does today: `HTTPS_PROXY`/`https_proxy` and `NO_PROXY`/`no_proxy`, and on macOS, when no proxy variable is set, the system proxy settings. For an `https` request, `ProxyHandler.proxy_open` always returns `None` after `Request.set_proxy`, which keeps the request type `https` and sets a tunnel host. The request is therefore always handled by our `HTTPSHandler`, which connects to the proxy, issues `CONNECT host:port`, and then performs TLS with `server_hostname` set to the `--jwks` host, verified by our context. Consequently:
@@ -269,7 +269,7 @@ All versions were verified in `uv.lock` (pyjwt 2.10.1, cryptography 46.0.3, cffi
 **Recommendation:** `pyjwt[crypto]>=2.15.1`. This is the latest stable release (2026-09-28). It is the minimum version that clears every listed advisory, and 2.15.1 only adds tolerance for trailing `=` padding (AWS ALB tokens). It supports Python ≥ 3.9, so the `>=3.13` policy is unaffected.
 
 Upgrade effects on existing guarantees (probed):
-- Unknown `crit` is rejected **even in inspection** (`get_unverified_header` validates it), so such tokens now fail with `Error: Invalid token`. This is rare in practice (D8).
+- Unknown `crit`, and a non-string `kid`, are rejected **even in inspection** (`get_unverified_header` validates them), so such tokens now fail with `Error: Invalid token`. This is rare in practice (D8).
 - A non-string `iss` is rejected.
 - A non-numeric `exp`/`nbf`/`iat` becomes a clean `DecodeError`/`InvalidIssuedAtError` instead of an internal `TypeError`. This is an improvement.
 - Short RSA keys warn unless enforced (§7).

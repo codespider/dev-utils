@@ -124,10 +124,10 @@ Design references are to `design.md` sections (§) and decisions (D-n). Requirem
 
 The JWKS document is still obtained from `PyJWKClient(url).fetch_data()` in this group; group 7 replaces only that call.
 
-- [ ] 6.1 Tests first.
+- [x] 6.1 Tests first.
   - Pre-network checks, each with zero requests asserted:
     - `alg` `none` (updates `test_unknown_key_message`), HS256 (updates `test_disallowed_algorithm_message`), `EdDSA` and a missing `alg` give the algorithm message;
-    - a missing, empty, integer or list `kid` gives the missing-kid message;
+    - a missing or empty `kid` gives the missing-kid message; an integer, list or object `kid` is rejected by PyJWT's header validation as `Error: Invalid token` (also in inspection), likewise with zero requests;
     - a header with `jku`/`x5u` pointing elsewhere: only the `--jwks` host is requested.
   - Key selection:
     - an unknown `kid` (no-key message);
@@ -159,7 +159,7 @@ The JWKS document is still obtained from `PyJWKClient(url).fetch_data()` in this
     - an invalid signature.
   - Success emits no warning and an empty stderr. Every failure has empty stdout, no warning and no claim values on stderr.
   - A token with an unknown `crit` header fails inspection with `Error: Invalid token` (documents D8).
-- [ ] 6.2 Implement:
+- [x] 6.2 Implement:
   - `VERIFY_ALGORITHMS: Final[frozenset[str]]` (the only algorithm policy);
   - `_check_header_for_jwks`;
   - `_signing_usage` (design §7 table) and `_select_jwk`, returning a `PyJWK` bound to the token's algorithm;

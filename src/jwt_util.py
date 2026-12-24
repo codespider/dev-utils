@@ -7,10 +7,11 @@ import traceback
 import urllib.parse
 import urllib.request
 from datetime import UTC, datetime
-from typing import Any, NoReturn, TextIO
+from typing import Any, Final, NoReturn, TextIO
 
 import click
 import jwt
+from cryptography.hazmat.primitives.asymmetric import rsa
 from jwt import PyJWKClient
 from jwt import exceptions as jwt_errors
 
@@ -51,6 +52,19 @@ MSG_JWKS_KEY_SET = "The JWKS response does not contain a usable key set"
 MSG_JWKS_NO_KEY = (
     "The JWKS does not provide a signing key matching the token's key ID (kid)"
 )
+MSG_ALGORITHM = "The token's algorithm is not allowed for JWKS verification"
+MSG_NO_KID = "The token has no key ID (kid), which JWKS verification requires"
+MSG_AMBIGUOUS_KID = (
+    "The JWKS contains more than one signing key with the token's key ID (kid)"
+)
+MSG_ALG_MISMATCH = (
+    "The JWKS key for the token's key ID (kid) is not valid for the token's algorithm"
+)
+MSG_KEY_USAGE = (
+    "The JWKS key for the token's key ID (kid) has invalid key usage metadata "
+    "(use or key_ops)"
+)
+MSG_SHORT_KEY = "The JWKS signing key is shorter than the 2048-bit minimum"
 MSG_CONFLICTING_FLAGS = (
     "--verify and --no-verify cannot be used together. Use --verify --jwks URL "
     "to verify, or --no-verify (the default) to inspect."
@@ -72,10 +86,6 @@ class JwtDecodeError(click.ClickException):
 
 def _describe_jwt_error(exc: jwt.PyJWTError, *, audience: str | None) -> str:
     """Map a PyJWT exception to a fixed message by type, most specific first."""
-    if isinstance(exc, jwt_errors.PyJWKClientConnectionError):
-        return MSG_JWKS_UNREACHABLE
-    if isinstance(exc, jwt_errors.PyJWKClientError):
-        return MSG_JWKS_NO_KEY
     if isinstance(
         exc,
         jwt_errors.PyJWKSetError | jwt_errors.PyJWKError | jwt_errors.InvalidKeyError,
@@ -101,7 +111,7 @@ def _describe_jwt_error(exc: jwt.PyJWTError, *, audience: str | None) -> str:
     if isinstance(exc, jwt_errors.InvalidSignatureError):
         return "Signature verification failed"
     if isinstance(exc, jwt_errors.InvalidAlgorithmError):
-        return "The token's algorithm is not allowed for JWKS verification"
+        return MSG_ALGORITHM
     if isinstance(exc, jwt_errors.InvalidIssuedAtError):
         return "The token's issued-at (iat) claim is invalid"
     if isinstance(exc, jwt_errors.DecodeError):
@@ -144,6 +154,19 @@ def decode_no_verify(token: str) -> tuple[dict[str, Any], dict[str, Any]]:
     return header, payload
 
 
+#: The application-owned algorithm policy. It is checked against the token
+#: header before any network access and passed to PyJWT when verifying.
+#: "none", symmetric (HS*) and EdDSA algorithms are deliberately excluded.
+VERIFY_ALGORITHMS: Final[frozenset[str]] = frozenset(
+    {"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512"}
+)
+
+#: The JWK key type each algorithm family requires (RFC 7518 section 3).
+_KEY_TYPES: Final[dict[str, str]] = {"RS": "RSA", "PS": "RSA", "ES": "EC"}
+
+_MIN_RSA_BITS = 2048
+
+
 def verify_with_jwks(
     token: str,
     jwks_url: str,
@@ -151,66 +174,112 @@ def verify_with_jwks(
     issuer: list[str] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Verify token using a JWKS URL; returns (header, payload)."""
-    header = jwt.get_unverified_header(token)
-    key = _signing_key(token, jwks_url)
-    payload = jwt.decode(
-        token,
-        key=key,
-        algorithms=[
-            "RS256",
-            "RS384",
-            "RS512",
-            "ES256",
-            "ES384",
-            "ES512",
-            "PS256",
-            "PS384",
-            "PS512",
-        ],
-        audience=audience,
-        issuer=issuer,
-    )
+    header, alg, kid = _check_header_for_jwks(token)
+    key = _select_jwk(_fetch_jwks(jwks_url), kid, alg)
+    try:
+        payload = jwt.decode(
+            token,
+            key=key,
+            algorithms=sorted(VERIFY_ALGORITHMS),
+            audience=audience,
+            issuer=issuer,
+            options={"enforce_minimum_key_length": True},
+        )
+    except jwt_errors.InvalidKeyError as exc:
+        public_key = key.key
+        if (
+            isinstance(public_key, rsa.RSAPublicKey)
+            and public_key.key_size < _MIN_RSA_BITS
+        ):
+            raise JwtDecodeError(MSG_SHORT_KEY) from exc
+        raise
     return header, payload
 
 
-def _signing_key(token: str, jwks_url: str) -> Any:
-    """Fetch the JWKS and select the key for ``token``.
+def _check_header_for_jwks(token: str) -> tuple[dict[str, Any], str, str]:
+    """Check the untrusted header before anything is fetched.
 
-    PyJWT exceptions propagate unchanged. Other failures that retrieving or
-    parsing an untrusted JWKS can raise are mapped to fixed messages here,
-    because their meaning depends on this phase.
+    Only ``alg`` and ``kid`` are read, and only to select among approved
+    options. ``jku``, ``x5u``, ``jwk`` and ``x5c`` are never used.
     """
+    header = jwt.get_unverified_header(token)
+    alg = header.get("alg")
+    if not isinstance(alg, str) or alg not in VERIFY_ALGORITHMS:
+        raise JwtDecodeError(MSG_ALGORITHM)
+    kid = header.get("kid")
+    if not isinstance(kid, str) or not kid:
+        raise JwtDecodeError(MSG_NO_KID)
+    return header, alg, kid
+
+
+def _fetch_jwks(jwks_url: str) -> Any:
+    """Retrieve the JWKS document, mapping failures to fixed messages."""
     try:
-        # The same parse PyJWKClient performs, done first so that malformed
-        # URLs are reported without contacting anything.
-        urllib.request.Request(jwks_url)
-    except ValueError as exc:
-        raise JwtDecodeError(MSG_JWKS_URL) from exc
-    try:
-        client = PyJWKClient(jwks_url)
-    except jwt_errors.PyJWKClientError as exc:
-        # PyJWT >= 2.13 rejects schemes other than http/https here; urllib
-        # used to reject them when opening, as a retrieval error.
-        raise JwtDecodeError(MSG_JWKS_UNREACHABLE) from exc
-    try:
-        return client.get_signing_key_from_jwt(token).key
+        return PyJWKClient(jwks_url, cache_jwk_set=False).fetch_data()
     except jwt_errors.PyJWKClientConnectionError as exc:
-        # PyJWT >= 2.14 wraps http.client errors, including InvalidURL.
-        if isinstance(exc.__cause__, http.client.InvalidURL):
-            raise JwtDecodeError(MSG_JWKS_URL) from exc
-        raise
-    except http.client.InvalidURL as exc:  # e.g. a non-numeric port
-        raise JwtDecodeError(MSG_JWKS_URL) from exc
-    except http.client.HTTPException as exc:  # e.g. truncated response
         raise JwtDecodeError(MSG_JWKS_UNREACHABLE) from exc
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        raise JwtDecodeError(MSG_JWKS_NOT_JSON) from exc
-    except (ValueError, TypeError, AttributeError) as exc:
-        # Raised by PyJWT/cryptography while loading malformed key material,
-        # e.g. RSA numbers out of range, non-string members, non-object keys.
+    except jwt_errors.PyJWKClientError as exc:  # the body is not a JSON object
         raise JwtDecodeError(MSG_JWKS_KEY_SET) from exc
-    except OSError as exc:  # socket and HTTP errors not wrapped by PyJWT
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
+        raise JwtDecodeError(MSG_JWKS_NOT_JSON) from exc
+    except (http.client.HTTPException, OSError) as exc:
         raise JwtDecodeError(MSG_JWKS_UNREACHABLE) from exc
+
+
+def _is_signing_key(member: dict[str, Any]) -> bool:
+    """Classify a JWK's optional ``use`` and ``key_ops`` (RFC 7517 4.2-4.3).
+
+    Returns whether the key may verify signatures. Malformed or contradictory
+    metadata raises, because the key's intended role is then unknown.
+    """
+    by_use: bool | None = None
+    if "use" in member:
+        use = member["use"]
+        if not isinstance(use, str):
+            raise JwtDecodeError(MSG_KEY_USAGE)
+        by_use = use == "sig"
+    by_ops: bool | None = None
+    if "key_ops" in member:
+        ops = member["key_ops"]
+        if (
+            not isinstance(ops, list)
+            or not all(isinstance(op, str) for op in ops)
+            or len(set(ops)) != len(ops)
+        ):
+            raise JwtDecodeError(MSG_KEY_USAGE)
+        by_ops = "verify" in ops
+    if by_use is not None and by_ops is not None and by_use != by_ops:
+        raise JwtDecodeError(MSG_KEY_USAGE)
+    return next((v for v in (by_use, by_ops) if v is not None), True)
+
+
+def _select_jwk(document: Any, kid: str, alg: str) -> jwt.PyJWK:
+    """Return the single signing key for ``kid``, bound to ``alg``.
+
+    Only members whose ``kid`` matches are examined, so malformed or
+    duplicated unrelated keys never affect the result.
+    """
+    keys = document.get("keys") if isinstance(document, dict) else None
+    if not isinstance(keys, list) or not any(isinstance(k, dict) for k in keys):
+        raise JwtDecodeError(MSG_JWKS_KEY_SET)
+    matching = [k for k in keys if isinstance(k, dict) and k.get("kid") == kid]
+    candidates = [k for k in matching if _is_signing_key(k)]
+    if not candidates:
+        raise JwtDecodeError(MSG_JWKS_NO_KEY)
+    if len(candidates) > 1:
+        raise JwtDecodeError(MSG_AMBIGUOUS_KID)
+    (candidate,) = candidates
+    if "alg" in candidate and candidate["alg"] != alg:
+        raise JwtDecodeError(MSG_ALG_MISMATCH)
+    kty = candidate.get("kty")
+    if isinstance(kty, str) and kty != _KEY_TYPES[alg[:2]]:
+        raise JwtDecodeError(MSG_ALG_MISMATCH)
+    try:
+        # Bind the key to the token's allowlisted algorithm rather than the
+        # JWK's inferred one, so alg-less RSA keys keep working with PS*/RS*.
+        return jwt.PyJWK(candidate, algorithm=alg)
+    except (jwt.PyJWTError, ValueError, TypeError) as exc:
+        raise JwtDecodeError(MSG_JWKS_KEY_SET) from exc
 
 
 def pretty_print_jwt(header: dict[str, Any], payload: dict[str, Any]) -> None:
