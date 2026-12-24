@@ -1,0 +1,108 @@
+# Optional macOS compatibility check, run by hand from the Actions tab.
+#
+# macOS arm64 hosted runners can wait a long time for capacity, so this job is
+# not part of the required "CI" workflow and never runs automatically. It runs
+# the same locked, offline default test suite as a CI test job, on Apple
+# Silicon, where bash and zsh are both required (CI mode, macOS). Its result is
+# reported in its own run and does not affect "CI result".
+
+name: macOS compatibility
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Same uv pin as ci.yml and audit.yml; this file carries the macOS arm64
+  # checksum (from the uv 0.14.0 release .sha256 asset, matching the release
+  # asset digest). Update the version and checksums in all three together.
+  PINNED_UV_VERSION: "0.14.0"
+  PINNED_UV_SHA256_MACOS_ARM64: "9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1"
+  # uv may only use the interpreter provided by actions/setup-python.
+  UV_PYTHON_DOWNLOADS: never
+  UV_PYTHON_PREFERENCE: only-system
+
+jobs:
+  tests:
+    name: Tests (macos-26, Python 3.14)
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      UV_LOCKED: "1"
+      EXPECTED_PYTHON: "3.14"
+      EXPECTED_ARCH: ARM64
+    steps:
+      - name: Check out repository
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        id: py
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.EXPECTED_PYTHON }}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.PINNED_UV_VERSION }}
+          checksum: ${{ env.PINNED_UV_SHA256_MACOS_ARM64 }}
+          require-checksums: true
+          python-version: ${{ env.EXPECTED_PYTHON }}
+          enable-cache: true
+
+      - name: Bind uv to the setup-python interpreter
+        env:
+          PYTHON_PATH: ${{ steps.py.outputs.python-path }}
+        run: echo "UV_PYTHON=${PYTHON_PATH}" >> "$GITHUB_ENV"
+
+      - name: Show environment
+        run: |
+          python --version
+          uv --version
+          git --version
+          uname -srm
+          echo "UV_PYTHON=${UV_PYTHON}"
+          uv python find
+
+      - name: Install locked dependencies
+        run: uv sync --locked
+
+      - name: Check interpreter and architecture
+        run: |
+          if [ "${RUNNER_ARCH}" != "${EXPECTED_ARCH}" ]; then
+            echo "::error title=Runner architecture::Expected ${EXPECTED_ARCH}, got ${RUNNER_ARCH}."
+            exit 1
+          fi
+          uv run python - <<'PY'
+          import os, platform, sys
+          expected = os.environ["EXPECTED_PYTHON"]
+          print(sys.executable, platform.python_version(), platform.machine())
+          if "%d.%d" % sys.version_info[:2] != expected:
+              sys.exit(f"Interpreter is {platform.python_version()}, expected {expected}")
+          PY
+
+      # UV_OFFLINE stops uv itself from reaching a package index. Network
+      # isolation of the code under test comes from the test suite's guards.
+      - name: Default test suite (offline)
+        env:
+          UV_OFFLINE: "1"
+        run: uv run pytest -q -rs
+
+      - name: Check tracked files are unchanged
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: |
+          changes="$(git status --porcelain=v1 --untracked-files=no)"
+          if [ -n "${changes}" ]; then
+            echo "::error title=Working tree modified::CI must not modify tracked files."
+            printf '%s\n' "${changes}"
+            exit 1
+          fi
