@@ -130,3 +130,9 @@ dmypy.json
 
 # JetBrains IDE
 .idea/
+
+# macOS Finder metadata
+.DS_Store
+
+# Local Claude Code settings and state
+.claude/
