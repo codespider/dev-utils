@@ -257,7 +257,7 @@ The JWKS document is still obtained from `PyJWKClient(url).fetch_data()` in this
 
 ## 10. Packaging, final verification and push
 
-- [ ] 10.1 Run every quality gate and confirm each exits 0:
+- [x] 10.1 Run every quality gate and confirm each exits 0:
   - `uv lock --check`;
   - `uv sync --locked`;
   - `uv run ruff check .`;
@@ -268,13 +268,13 @@ The JWKS document is still obtained from `PyJWKClient(url).fetch_data()` in this
   - `uv build` (output outside the checkout);
   - `openspec validate --all --strict`;
   - `git diff --check`.
-- [ ] 10.2 Run the offline check: inside the Phase 3 `sandbox-exec` network-deny profile, run `uv run --frozen pytest -q` and confirm the same pass count as in 10.1. Confirm that the JWT tests made no real network attempt (the guard reports none) and that no test is skipped or xfailed (`-rsxX` summary empty).
-- [ ] 10.3 Clean copy:
+- [x] 10.2 Run the offline check: inside the Phase 3 `sandbox-exec` network-deny profile, run `uv run --frozen pytest -q` and confirm the same pass count as in 10.1. Confirm that the JWT tests made no real network attempt (the guard reports none) and that no test is skipped or xfailed (`-rsxX` summary empty).
+- [x] 10.3 Clean copy:
   - from `git archive HEAD`, run `uv sync --locked` into a temporary environment, then `uv run --frozen pytest -q`, then `uv build`;
   - check the sdist contains `tests/test_jwt_decode.py`, `tests/conftest.py`, the helpers and `uv.lock`;
   - check the wheel contains `jwt_util.py` (and any extracted transport module), `git_branch_cleanup/`, `git_common/` and `repo_organizer/`, and no tests;
   - check the wheel's METADATA `Requires-Dist` is exactly `click` and `pyjwt[crypto]>=2.15.1`.
-- [ ] 10.4 Smoke-test the three installed commands. Install the wheel into a fresh temporary venv and, from a directory outside the checkout, run:
+- [x] 10.4 Smoke-test the three installed commands. Install the wheel into a fresh temporary venv and, from a directory outside the checkout, run:
   - `jwt-decode --help`;
   - `printf '%s' <synthetic unsigned token> | jwt-decode`: exit 0, warning on stderr;
   - `jwt-decode --aud x <token>`: exit 2;
@@ -282,13 +282,21 @@ The JWKS document is still obtained from `PyJWKClient(url).fetch_data()` in this
   - `jwt-decode --verify --jwks http://example.invalid/k <token>`: exit 1, no network;
   - `git-branch-cleanup --help` and a disposable-repo preview;
   - `repo --root <tmp> ls`.
-- [ ] 10.5 Regression and hygiene:
+- [x] 10.5 Regression and hygiene:
   - the branch-cleanup and organizer test files pass with the 1.1 counts and are unmodified (`git diff --stat main` shows no changes to them);
   - `rg -n 'PRIVATE KEY|BEGIN RSA|eyJhbGciOi' -g '!uv.lock' .` finds nothing committed;
   - `git diff main --stat` is limited to `src/jwt_util.py` (and any extracted transport module), `tests/test_jwt_decode.py`, `tests/test_packaging.py`, `pyproject.toml`, `uv.lock`, `README.md`, the archived `modernise-tooling` change and synced specs, and this change's files;
   - only pyjwt, cryptography and the marker-scoped cffi entry changed in `uv.lock`;
   - normal failure output contains no token, URL, option value, response content or key material (covered by group 8, spot-checked with the installed command).
-- [ ] 10.6 Review the complete diff, commit the task record (`chore(openspec): record harden-jwt-decode verification`), and push `feat/jwt-hardening` to `origin`. Summarise the results, stating the tested platform (macOS arm64 only), and stop for owner review. Do not merge, open a pull request or archive this change.
+- [x] 10.6 Review the complete diff, commit the task record (`chore(openspec): record harden-jwt-decode verification`), and push `feat/jwt-hardening` to `origin`. Summarise the results, stating the tested platform (macOS arm64 only), and stop for owner review. Do not merge, open a pull request or archive this change.
+
+## Verification record (2026-12-24, macOS arm64, Python 3.13.7)
+
+- 10.1: every gate exits 0. `pytest -q`: 678 passed, 9 deselected (baseline 461), no skips or xfails (`-rsxX`). `pytest -m packaging`: 9 passed. `openspec validate --all --strict`: 6 passed.
+- 10.2: under `sandbox-exec` with `(deny network-outbound (remote ip))` (curl to an external host fails inside it), `uv run --frozen pytest -q` gives the same 678 passed. The autouse guard reported no real network attempt.
+- 10.3: from `git archive HEAD`, `uv sync --locked`, then the offline sandboxed suite (678 passed) and `uv build`. The sdist contains the tests, helpers and `uv.lock`; the wheel contains `jwt_util.py`, `git_branch_cleanup/`, `git_common/` and `repo_organizer/` and no tests; `Requires-Dist` is `pyjwt[crypto]>=2.15.1` and `click>=8.1`; the file list matches the checkout build.
+- 10.4: from outside the checkout, with the wheel in a fresh venv: `--help` 0; piped inspection 0 with exactly the warning on stderr; `--aud x` 2; `--verify --no-verify` 2; `--verify --jwks http://…` 1 (URL rejected, sandboxed); unsigned token with `--verify` 1 (algorithm message, sandboxed); `git-branch-cleanup --help` and a disposable-repo preview 0; `repo --root <tmp> ls` 0. No token, query or option sentinel appeared in any output.
+- 10.5: all branch-cleanup and organizer test files pass with exactly the 1.1 counts and are unmodified; no keys or real-looking tokens are committed (the only pattern hits are these task instructions); the branch diff is limited to the expected files; `uv.lock` changes only pyjwt, cryptography and the marker-scoped cffi 2.1.1 entry.
 
 ## Workflow follow-up
 
