@@ -23,7 +23,7 @@ with an emphasis on predictable behaviour and safe defaults.
 | Command | What it is for | Guide |
 |---|---|---|
 | `repo` | List, inspect and clone the Git checkouts under one directory, and fast-forward the ones that can be updated safely | [docs/repo.md](docs/repo.md) |
-| `git-branch-cleanup` | Find local branches whose remote branch was merged and deleted, and remove them only after you confirm | [docs/git-branch-cleanup.md](docs/git-branch-cleanup.md) |
+| `git-branch-cleanup` | Preview and safely remove local branches whose upstream is gone and whose commits are already merged | [docs/git-branch-cleanup.md](docs/git-branch-cleanup.md) |
 | `jwt-decode` | Read the header and claims of a JSON Web Token, and optionally verify its signature and claims against a JWKS | [docs/jwt-decode.md](docs/jwt-decode.md) |
 
 ## Installation

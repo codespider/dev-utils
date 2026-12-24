@@ -49,7 +49,7 @@ This is the last planned modernisation phase. Before the project goes into norma
 - **Evidenced housekeeping only.** design.md classifies each finding. Items that delete or change working configuration, branches or GitHub settings are listed for owner approval and are not part of the implementation unless approved.
 - **Phase 4 archival** (already done in this branch, separately from the proposal): `add-ci-quality-gates` is archived, and its deltas are synced into the main specs.
 
-No application behaviour, command name, option, dependency, Python baseline, CI workflow or version changes.
+No application behaviour, command name, option, dependency, Python baseline, CI workflow behaviour or version changes. The one workflow edit, approved by the owner, updates the README reference in the dependency audit's error message.
 
 ## Capabilities
 
@@ -67,7 +67,8 @@ No application behaviour, command name, option, dependency, Python baseline, CI 
 
 - **Files added:** `docs/repo.md`, `docs/git-branch-cleanup.md`, `docs/jwt-decode.md`, `docs/development.md`. (`SECURITY.md` is deferred.)
 - **Files modified:** `README.md`, `MANIFEST.in`, `.gitignore`, `tests/test_repo_docs.py`, `tests/test_packaging.py`, and a new offline test module for documentation links and command discovery (`tests/test_docs.py`).
-- **Unchanged:** `src/`, `pyproject.toml`, `uv.lock`, `.github/`, `.envrc`, `LICENSE`, the Python baseline and all runtime and development dependencies.
+- **Workflow message only:** `.github/workflows/audit.yml`, where the error annotation now points to `docs/development.md#dependency-auditing`.
+- **Unchanged:** `src/`, `pyproject.toml`, `uv.lock`, the other workflow files and Dependabot configuration, `.envrc`, `LICENSE`, the Python baseline and all runtime and development dependencies.
 - **Users:** one uv installation section, with commands for upgrading and uninstalling that actually refresh a Git install. Existing installs keep working, and command names and behaviour are unchanged. Bookmarks to README anchors such as `#repository-organizer-repo-cli` will land on the README top instead of the section. The guides are one click away from the command table.
 - **Contributors:** documentation changes are local to one guide. Tests check documentation contracts rather than headings and order.
 - **Packaging:** the sdist grows by the four guides. The wheel's file list, entry points and metadata are unchanged, apart from the README text embedded as the long description.

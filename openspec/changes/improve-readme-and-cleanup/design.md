@@ -22,6 +22,7 @@ The owner approved the implementation with these decisions. They take precedence
 | R10 | JWT guide examples use `idp.example.invalid` (O9). The README has no verification example. |
 | R11 | The git-branch-cleanup guide says that squash-merged and rebased branches are kept *when Git cannot establish ancestry*, not that they are always kept. |
 | R12 | The guides link back to `README.md`. The tests also check that documented commands and long options exist, that pipx is absent, that the install commands use the distribution name and canonical URL, and that the safety warnings are present. |
+| R13 | Owner-approved exception after implementation: `.github/workflows/audit.yml` changes only its findings error message, to reference `docs/development.md#dependency-auditing`. Triggers, permissions, steps and logic are unchanged. The README Tools row for `git-branch-cleanup` and the guide introduction say "whose upstream is gone and whose commits are already merged". |
 
 ## 1. Context
 
@@ -110,7 +111,8 @@ MANIFEST.in                    MANIFEST.in                   (+2 lines)
 tests/test_repo_docs.py        tests/test_repo_docs.py       (reads docs/repo.md)
                                tests/test_docs.py            (new: links, coverage)
 tests/test_packaging.py        tests/test_packaging.py       (sdist/wheel doc checks)
-src/, .github/, pyproject.toml, uv.lock, .envrc, openspec/   (unchanged)
+.github/workflows/audit.yml   (error message text only; R13)
+src/, other .github/ files, pyproject.toml, uv.lock, .envrc   (unchanged)
 ```
 
 **Decision: adopt `docs/development.md`.**

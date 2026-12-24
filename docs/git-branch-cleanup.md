@@ -2,9 +2,11 @@
 
 [← Back to the README](../README.md)
 
-`git-branch-cleanup` finds local branches whose remote branch was deleted
-after being merged. It explains the decision for every branch, and deletes
-only branches it can show are safe to delete, after you confirm. It is
+`git-branch-cleanup` previews and safely removes local branches whose
+upstream branch is gone and whose commits are already merged, as shown by
+commit ancestry, into the base branch and the current `HEAD`. It explains the
+decision for every branch, previews by default, and deletes only after you
+confirm. It is
 deliberately not called `git-clean`, because Git's `git clean` deletes
 untracked files.
 

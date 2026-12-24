@@ -3,7 +3,7 @@
 Conventions:
 
 - **Local** tasks are verified on the workstation. **Hosted** tasks (group 12) stay unchecked until they have been observed on GitHub.
-- No change to `src/`, `pyproject.toml`, `uv.lock`, `.github/` or `.envrc`. Never run `git-branch-cleanup --apply`/`--refresh`, `repo pull` or `repo clone` against real repositories; use disposable repositories and local bare remotes under `mktemp -d`.
+- No change to `src/`, `pyproject.toml`, `uv.lock`, `.github/` or `.envrc`, except the owner-approved error-message text in `.github/workflows/audit.yml` (design.md R13). Never run `git-branch-cleanup --apply`/`--refresh`, `repo pull` or `repo clone` against real repositories; use disposable repositories and local bare remotes under `mktemp -d`.
 - Installation checks use temporary `UV_TOOL_DIR`/`UV_TOOL_BIN_DIR` directories, never the real tool environment, PATH or shell files.
 - Commits carry no tool attribution trailers.
 - Owner decisions R1–R12 are in design.md section 0.
@@ -121,7 +121,7 @@ Conventions:
 
 ## 9. Commit and push
 
-- [ ] 9.1 Commit in logical conventional commits (guides, README, tests, packaging, ignore rules, verification record) and push `chore/improve-readme-and-cleanup` to `origin` with upstream tracking. Verify: `git status -sb` shows the branch in sync with `origin`, and the tree is clean.
+- [x] 9.1 Commit in logical conventional commits (guides, README, tests, packaging, ignore rules, verification record) and push `chore/improve-readme-and-cleanup` to `origin` with upstream tracking. Verify: `git status -sb` shows the branch in sync with `origin`, and the tree is clean.
 
 ## 10. Hosted verification and rendering review
 
@@ -176,12 +176,11 @@ Observed on `chore/improve-readme-and-cleanup` at the implementation commits, wi
   - removing `recursive-include docs` from `MANIFEST.in`.
 - **Not verified locally:** hosted CI and GitHub rendering (group 10).
 - **Not verified locally:** the macOS `pbpaste` example, which was not run so that the clipboard was not overwritten.
-- **Known issue for follow-up:** the error annotation in `.github/workflows/audit.yml` still says "see 'Dependency auditing' in README.md". That section is now in `docs/development.md`, but workflows are out of scope for this change.
+- **Owner-approved correction:** the error annotation in `.github/workflows/audit.yml` now points to `docs/development.md#dependency-auditing` instead of the README section that moved. Only the message text changed; the workflow's behaviour is unchanged.
 
 ## Workflow follow-up
 
 - Owner follow-ups, not performed here:
-  - update the stale README reference in the `audit.yml` error annotation to point to `docs/development.md`;
   - enable private vulnerability reporting, then add `SECURITY.md` (design.md section 13);
   - enable Dependabot alerts and security updates;
   - set the GitHub description and topics;

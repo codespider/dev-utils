@@ -84,7 +84,7 @@ jobs:
               echo "No known vulnerabilities in uv.lock."
               ;;
             1)
-              echo "::error title=Dependency audit::Known vulnerabilities in uv.lock. See the log above for packages, advisory IDs and fixed versions; see 'Dependency auditing' in README.md."
+              echo "::error title=Dependency audit::Known vulnerabilities in uv.lock. See the log above for packages, advisory IDs and fixed versions; see docs/development.md#dependency-auditing."
               ;;
             *)
               echo "::error title=Dependency audit::The audit could not complete (uv exit ${rc}): advisory service, network or execution error. This is not a vulnerability finding; re-run the job."
