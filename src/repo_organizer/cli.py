@@ -121,7 +121,7 @@ def ls(opts: Options, null: bool = False) -> int:
     """List repository paths, one absolute path per line, sorted."""
     root = _root(opts)
     found = _discover(root, opts.layout)
-    out = click.get_binary_stream("stdout")
+    out = sys.stdout.buffer
     for repo in found.repositories:
         raw = os.fsencode(repo.path)
         if null:
