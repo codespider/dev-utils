@@ -9,6 +9,7 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any, Final, NoReturn, TextIO
 
@@ -509,6 +510,21 @@ class _TokenFile(click.File):
             ) from None
 
 
+def _no_such_option_message(possibilities: Iterable[str] | None) -> str:
+    """The fixed unknown-option message plus Click's suggested option names.
+
+    The suggestions are formatted here rather than passed back to Click,
+    whose handling of them changed in 8.5 (it re-filters them against the
+    option name, which is deliberately not shown).
+    """
+    names = sorted(possibilities or ())
+    if not names:
+        return MSG_NO_SUCH_OPTION
+    if len(names) == 1:
+        return f"{MSG_NO_SUCH_OPTION} Did you mean {names[0]}?"
+    return f"{MSG_NO_SUCH_OPTION} (Possible options: {', '.join(names)})"
+
+
 class _Command(click.Command):
     """A command whose parse-time usage errors never echo argument values.
 
@@ -524,7 +540,7 @@ class _Command(click.Command):
             rest = super().parse_args(ctx, args)
         except click.NoSuchOption as exc:
             raise click.NoSuchOption(
-                "", MSG_NO_SUCH_OPTION, exc.possibilities, ctx
+                "", _no_such_option_message(exc.possibilities), ctx=ctx
             ) from None
         if ctx.args and not ctx.resilient_parsing:
             raise click.UsageError(MSG_EXTRA_ARGUMENTS, ctx)
