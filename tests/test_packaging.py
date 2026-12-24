@@ -510,7 +510,10 @@ def test_wheel_descriptive_metadata(wheel: Path) -> None:
     minors = [
         c for c in classifiers if c.startswith("Programming Language :: Python :: 3.")
     ]
-    assert minors == ["Programming Language :: Python :: 3.14"], classifiers
+    assert minors == [
+        "Programming Language :: Python :: 3.14",
+        "Programming Language :: Python :: 3.15",
+    ], classifiers
     assert not any(
         c.startswith(("License ::", "Operating System ::", "Development Status ::"))
         for c in classifiers
