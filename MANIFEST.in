@@ -8,6 +8,11 @@
 graft tests
 include uv.lock
 
+# The command and development guides, which the default test suite checks.
+# They stay out of the wheel, which only contains the packages listed in
+# pyproject.toml.
+recursive-include docs *.md
+
 # Never ship caches, bytecode or editor and OS artifacts.
 prune tests/__pycache__
 prune tests/.pytest_cache

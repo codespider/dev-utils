@@ -544,6 +544,30 @@ def test_sdist_contains_complete_test_suite(sdist: Path) -> None:
         assert required in names, required
 
 
+def test_sdist_contains_documentation(sdist: Path) -> None:
+    """The guides read by the default test suite ship with the sdist."""
+    names = set(_sdist_names(sdist))
+    docs = {f"docs/{p.name}" for p in (CHECKOUT / "docs").glob("*.md")}
+    assert {"docs/repo.md", "docs/development.md"} <= docs
+    assert docs <= names, sorted(docs - names)
+    if (CHECKOUT / "SECURITY.md").exists():
+        assert "SECURITY.md" in names
+
+
+def test_wheel_contains_no_documentation(wheel: Path) -> None:
+    with zipfile.ZipFile(wheel) as zf:
+        names = zf.namelist()
+    assert not [n for n in names if n.startswith("docs/") or "/docs/" in n]
+    assert not [n for n in names if n.endswith(("SECURITY.md", "README.md"))]
+    top_level = {n.split("/", 1)[0] for n in names if not n.startswith("dev_utils-")}
+    assert top_level == {
+        "git_branch_cleanup",
+        "git_common",
+        "repo_organizer",
+        "jwt_util.py",
+    }
+
+
 def test_sdist_excludes_generated_and_local_files(sdist: Path) -> None:
     # The sdist is built from a copy of the working checkout, which normally
     # contains caches, bytecode and local configuration.
