@@ -34,7 +34,7 @@ never falls back to inspection.
 | Standard error on success | The warning line | Empty |
 | `--jwks`, `--aud`, `--iss` | Not allowed (usage error) | Allowed |
 
-- Usage (values in `<angle brackets>` are placeholders):
+- Usage (the JWKS URL, audience and issuer are example values):
   ```bash
   # Inspect, reading the token from standard input or a file
   printf '%s' "$TOKEN" | jwt-decode
@@ -43,9 +43,9 @@ never falls back to inspection.
 
   # Verify against a JWKS
   printf '%s' "$TOKEN" | jwt-decode --verify \
-    --jwks https://<idp>.example.invalid/.well-known/jwks.json \
-    --aud <audience> \
-    --iss https://<idp>.example.invalid/ --iss https://<other-idp>.example.invalid/
+    --jwks https://idp.example.invalid/.well-known/jwks.json \
+    --aud my-api \
+    --iss https://idp.example.invalid/
   ```
 
 Pretty timestamps are shown by default; `--raw` prints raw epoch values.
@@ -60,9 +60,10 @@ its header must have a `kid`. Both are checked before anything is fetched.
 contain exactly one signing key with that `kid`:
 
 - `use`, when present, must be `sig`; `key_ops`, when present, must be a list
-  of distinct strings that includes `verify`. Keys with other usages are
-  ignored; malformed or contradictory values are rejected. Keys without
-  these fields are accepted.
+  of distinct strings that includes `verify` and nothing other than `sign`
+  and `verify`. Keys with other usages are ignored; malformed,
+  contradictory or mixed-purpose values (for example `verify` with
+  `encrypt`) are rejected. Keys without these fields are accepted.
 - A key's `alg`, when present, must equal the token's `alg`, and its key
   type must fit the algorithm. RSA keys must be at least 2048 bits.
 - Other keys in the set, including malformed ones, are ignored.
@@ -73,7 +74,8 @@ contain exactly one signing key with that `kid`:
   an absolute `https://` URL with a host and no user name, password or
   fragment; anything else is rejected before any input is read.
 - Redirects are never followed. If your identity provider redirects, use the
-  final URL (`curl -sI <url>` shows it).
+  final URL (`curl -sI https://idp.example.invalid/.well-known/jwks.json`
+  shows it).
 - Exactly one request, with no retries.
 - Each blocking network operation (connect, TLS handshake, each read) times
   out after 5 seconds.
@@ -103,7 +105,9 @@ contain exactly one signing key with that `kid`:
 
 **Errors.** A failure prints one `Error: …` line with a fixed message. The
 tool never echoes the token, claim values, option values, the `--jwks` URL,
-JWKS response content, key material or library error text. To diagnose a
+JWKS response content, key material or library error text. Usage errors
+name the option but not unexpected extra arguments, unknown option names or
+the `--file` path. To diagnose a
 problem, set `JWT_DECODE_DEBUG=1` to show the underlying traceback. Debug
 output may contain sensitive data (tokens, URLs and query strings, response
 fragments), so do not share it unredacted.
@@ -126,9 +130,11 @@ fragments), so do not share it unredacted.
 - `--jwks` must be an `https://` URL; `http`, `file` and similar URLs are
   rejected.
 - Redirects from the JWKS endpoint are no longer followed.
-- Stricter key selection: duplicate signing `kid`s, mismatched `alg`, invalid
-  `use`/`key_ops` and RSA keys under 2048 bits are rejected, and tokens
-  without a `kid` fail before any request.
+- Stricter key selection: duplicate signing `kid`s, mismatched `alg`,
+  invalid or mixed-purpose `use`/`key_ops` and RSA keys under 2048 bits are
+  rejected, and tokens without a `kid` fail before any request.
+- Usage errors no longer echo unexpected extra arguments, unknown option
+  names or `--file` paths.
 - Tokens whose header has unknown critical parameters (`crit`) or a
   non-string `kid` are rejected as `Error: Invalid token`, even for
   inspection (PyJWT 2.15 behaviour).
