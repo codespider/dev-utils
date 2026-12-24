@@ -987,6 +987,19 @@ MALFORMED = (
     "with a JSON header and payload\n"
 )
 JWKS_URL_INVALID = "Error: Invalid --jwks URL\n"
+URL_CHARS = "Error: Invalid --jwks URL: it contains characters that are not allowed\n"
+URL_MALFORMED = "Error: Invalid --jwks URL: it is malformed\n"
+URL_SCHEME = "Error: Invalid --jwks URL: only https:// URLs are supported\n"
+URL_USERINFO = (
+    "Error: Invalid --jwks URL: it must not contain a user name or password\n"
+)
+URL_HOST = "Error: Invalid --jwks URL: it must include a host\n"
+URL_IPV6 = (
+    "Error: Invalid --jwks URL: IPv6 addresses must be valid, in brackets "
+    "and without a zone ID\n"
+)
+URL_PORT = "Error: Invalid --jwks URL: the port is invalid\n"
+URL_FRAGMENT = "Error: Invalid --jwks URL: it must not contain a fragment (#)\n"
 JWKS_UNREACHABLE = (
     "Error: Could not retrieve the JWKS from the --jwks URL "
     "(connection failed, timed out or returned an HTTP error)\n"
@@ -1147,12 +1160,11 @@ def test_non_json_jwks_message(https: FakeNetwork, keys: KeyPair) -> None:
 @pytest.mark.parametrize(
     ("url", "expected"),
     [
-        (f"https://user:{SENTINEL}@jwks.example.invalid/keys", JWKS_URL_INVALID),
-        (f"https://jwks.example.invalid:{SENTINEL}/keys", JWKS_URL_INVALID),
-        (f"notaurl-{SENTINEL}", JWKS_URL_INVALID),
-        # urllib parses "user" as an (unsupported) URL scheme and fails when
-        # opening it; scheme policy is unchanged, so this is a retrieval error.
-        (f"user:{SENTINEL}@jwks.example.invalid/keys", JWKS_UNREACHABLE),
+        (f"https://user:{SENTINEL}@jwks.example.invalid/keys", URL_USERINFO),
+        (f"https://jwks.example.invalid:{SENTINEL}/keys", URL_PORT),
+        (f"notaurl-{SENTINEL}", URL_SCHEME),
+        # urlsplit reads "user" as the scheme, so this is a scheme rejection.
+        (f"user:{SENTINEL}@jwks.example.invalid/keys", URL_SCHEME),
     ],
     ids=["password", "non-numeric-port", "no-scheme", "no-scheme-userinfo"],
 )
@@ -1162,6 +1174,123 @@ def test_invalid_jwks_url_is_not_echoed(
     result = run("--verify", "--jwks", url, keys.sign(valid_claims()))
     assert result.stderr == expected
     assert_no_leak(result, SENTINEL, url)
+    assert https.connections == []
+
+
+@pytest.mark.parametrize(
+    ("url", "host", "port", "target"),
+    [
+        (JWKS_URL, "jwks.example.invalid", 443, "/keys"),
+        ("HTTPS://jwks.example.invalid/keys", "jwks.example.invalid", 443, "/keys"),
+        (
+            "https://jwks.example.invalid:8443/keys?tenant=t",
+            "jwks.example.invalid",
+            8443,
+            "/keys?tenant=t",
+        ),
+        ("https://192.0.2.1/keys", "192.0.2.1", 443, "/keys"),
+        ("https://[2001:db8::1]:8443/keys", "2001:db8::1", 8443, "/keys"),
+        ("https://localhost:8443/keys", "localhost", 8443, "/keys"),
+    ],
+    ids=["host", "upper-scheme", "port-and-query", "ipv4", "ipv6", "localhost"],
+)
+def test_accepted_jwks_urls_are_requested_exactly(
+    keys: KeyPair,
+    jwks: dict[str, Any],
+    https: FakeNetwork,
+    url: str,
+    host: str,
+    port: int,
+    target: str,
+) -> None:
+    result = run("--verify", "--jwks", url, "--aud", "a", keys.sign(valid_claims()))
+    assert result.exit_code == 0, result
+    assert [(c.host, c.port) for c in https.connections] == [(host, port)]
+    assert https.requests[0].splitlines()[0] == f"GET {target} HTTP/1.1"
+
+
+H = f"{SENTINEL}.invalid"
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (f"http://{H}/keys", URL_SCHEME),
+        ("file:///etc/hosts", URL_SCHEME),
+        (f"ftp://{H}/keys", URL_SCHEME),
+        ("data:,{}", URL_SCHEME),
+        (f"{H}/keys", URL_SCHEME),
+        ("/keys", URL_SCHEME),
+        ("https:///keys", URL_HOST),
+        (f"https://:443/{SENTINEL}", URL_HOST),
+        (f"https://user@{H}/", URL_USERINFO),
+        (f"https://user:pw@{H}/", URL_USERINFO),
+        (f"https://@{H}/", URL_USERINFO),
+        (f"https://{H}:/", URL_PORT),
+        (f"https://{H}:0/", URL_PORT),
+        (f"https://{H}:99999/", URL_PORT),
+        (f"https://{H}:abc/", URL_PORT),
+        (f"https://{H}/k#x", URL_FRAGMENT),
+        (f"https://{H}/k#", URL_FRAGMENT),
+        (f"https://2001:db8::1/{SENTINEL}", URL_IPV6),
+        (f"https://[2001:db8::1%25en0]/{SENTINEL}", URL_IPV6),
+        (f"https://[2001:db8::1]x/{SENTINEL}", URL_MALFORMED),
+        (f"https://[zz]/{SENTINEL}", URL_MALFORMED),
+        (f"https://{H}/k eys", URL_CHARS),
+        (f"https://{H}/k\teys", URL_CHARS),
+        (f"https://{H}/k\neys", URL_CHARS),
+        (f"https://{H}/k\x00eys", URL_CHARS),
+        (f"https://{H}/k\x7feys", URL_CHARS),
+        (f"https://{H}\\keys", URL_CHARS),
+        (f"https://{SENTINEL}.exämple.invalid/keys", URL_CHARS),
+    ],
+    ids=[
+        "http",
+        "file",
+        "ftp",
+        "data",
+        "no-scheme",
+        "relative",
+        "no-host",
+        "port-only",
+        "user",
+        "user-password",
+        "empty-userinfo",
+        "empty-port",
+        "zero-port",
+        "port-out-of-range",
+        "non-numeric-port",
+        "fragment",
+        "empty-fragment",
+        "unbracketed-ipv6",
+        "zoned-ipv6",
+        "text-after-ipv6",
+        "invalid-ipv6",
+        "space",
+        "tab",
+        "newline",
+        "nul",
+        "del",
+        "backslash",
+        "non-ascii-host",
+    ],
+)
+def test_rejected_jwks_urls(https: FakeNetwork, url: str, expected: str) -> None:
+    stdin = RecordingStdin(unsigned({"sub": "x"}).encode())
+    result = run("--verify", "--jwks", url, input=stdin)
+    assert result.stderr == expected
+    assert_no_leak(result, SENTINEL, url)
+    assert not stdin.consumed
+    assert https.connections == []
+
+
+def test_rejected_jwks_url_with_https_proxy(
+    monkeypatch: pytest.MonkeyPatch, https: FakeNetwork
+) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example.invalid:3128")
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.example.invalid:3128")
+    result = run("--verify", "--jwks", "http://jwks.example.invalid/keys", "abc")
+    assert result.stderr == URL_SCHEME
     assert https.connections == []
 
 

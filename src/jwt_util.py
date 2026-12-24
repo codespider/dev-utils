@@ -1,11 +1,13 @@
 import http.client
+import ipaddress
 import json
 import os
 import sys
 import traceback
+import urllib.parse
 import urllib.request
 from datetime import UTC, datetime
-from typing import Any, TextIO
+from typing import Any, NoReturn, TextIO
 
 import click
 import jwt
@@ -32,6 +34,14 @@ MSG_MALFORMED = (
     "with a JSON header and payload"
 )
 MSG_JWKS_URL = "Invalid --jwks URL"
+URL_CHARS = "it contains characters that are not allowed"
+URL_MALFORMED = "it is malformed"
+URL_SCHEME = "only https:// URLs are supported"
+URL_USERINFO = "it must not contain a user name or password"
+URL_HOST = "it must include a host"
+URL_IPV6 = "IPv6 addresses must be valid, in brackets and without a zone ID"
+URL_PORT = "the port is invalid"
+URL_FRAGMENT = "it must not contain a fragment (#)"
 MSG_JWKS_UNREACHABLE = (
     "Could not retrieve the JWKS from the --jwks URL "
     "(connection failed, timed out or returned an HTTP error)"
@@ -228,6 +238,57 @@ def _read_token_from_inputs(token: str | None, token_file: TextIO | None) -> str
     raise click.UsageError("TOKEN argument, --file, or stdin input is required")
 
 
+# Printable ASCII without space and backslash. Checked on the raw string
+# because urlsplit silently drops tab, CR, LF and leading control characters,
+# and because WHATWG and RFC 3986 parsers disagree about backslashes.
+_URL_CHARACTERS = frozenset(map(chr, range(0x21, 0x7F))) - {"\\"}
+
+
+def _validate_jwks_url(url: str) -> None:
+    """Accept only an absolute https URL with a host; see design §6.
+
+    Every rejection is a fixed reason: the URL may carry credentials or
+    tokens, so no part of it is ever included in the message.
+    """
+
+    def reject(reason: str) -> NoReturn:
+        raise JwtDecodeError(f"{MSG_JWKS_URL}: {reason}")
+
+    if not set(url) <= _URL_CHARACTERS:
+        reject(URL_CHARS)
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError as exc:  # e.g. an invalid bracketed IPv6 address
+        raise JwtDecodeError(f"{MSG_JWKS_URL}: {URL_MALFORMED}") from exc
+    if parts.scheme.lower() != "https":
+        reject(URL_SCHEME)
+    netloc = parts.netloc
+    if "@" in netloc:
+        reject(URL_USERINFO)
+    if not parts.hostname:
+        reject(URL_HOST)
+    if netloc.startswith("["):
+        # urlsplit has already rejected unbalanced brackets and any text
+        # between "]" and the port.
+        literal = netloc[1:].partition("]")[0]
+        if "%" in literal:
+            reject(URL_IPV6)
+        try:
+            ipaddress.IPv6Address(literal)
+        except ValueError as exc:
+            raise JwtDecodeError(f"{MSG_JWKS_URL}: {URL_IPV6}") from exc
+    elif netloc.count(":") > 1:
+        reject(URL_IPV6)
+    try:
+        port = parts.port
+    except ValueError as exc:  # non-numeric or out of range
+        raise JwtDecodeError(f"{MSG_JWKS_URL}: {URL_PORT}") from exc
+    if port == 0 or netloc.endswith(":"):
+        reject(URL_PORT)
+    if "#" in url:
+        reject(URL_FRAGMENT)
+
+
 def _non_blank(ctx: click.Context, param: click.Parameter, value: Any) -> Any:
     """Click callback: reject empty or whitespace-only values.
 
@@ -268,6 +329,8 @@ def _check_options(
             )
     elif jwks is None:
         raise click.UsageError("--jwks is required when using --verify")
+    else:
+        _validate_jwks_url(jwks)
 
 
 @click.command(context_settings={"help_option_names": ["-h", "--help"]})

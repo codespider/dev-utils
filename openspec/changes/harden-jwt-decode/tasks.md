@@ -98,7 +98,7 @@ Design references are to `design.md` sections (§) and decisions (D-n). Requirem
 
 ## 5. JWKS URL validation (D2)
 
-- [ ] 5.1 Tests first (requirement "JWKS URL policy"), parametrised.
+- [x] 5.1 Tests first (requirement "JWKS URL policy"), parametrised.
   - Accepted (validation passes and the fake receives exactly that host, port and path-with-query):
     - `https://jwks.example.invalid/keys`;
     - `HTTPS://jwks.example.invalid/keys`;
@@ -116,7 +116,7 @@ Design references are to `design.md` sections (§) and decisions (D-n). Requirem
     - characters: a space, a tab, `\n`, `\x00`, `\x7f`, a backslash, a non-ASCII host.
 
   Update `test_invalid_jwks_url_is_not_echoed`.
-- [ ] 5.2 Implement `_validate_jwks_url` exactly as in design §6 (standard library `urlsplit` and `ipaddress`, with a raw-string character check first) and call it as check 3 of design §5. Verify the 5.1 tests and that `rg -n 'startswith\("https' src/jwt_util.py` is empty (no prefix-only checks).
+- [x] 5.2 Implement `_validate_jwks_url` exactly as in design §6 (standard library `urlsplit` and `ipaddress`, with a raw-string character check first) and call it as check 3 of design §5. Verify the 5.1 tests and that `rg -n 'startswith\("https' src/jwt_util.py` is empty (no prefix-only checks).
 
 **Acceptance:** only well-formed `https` URLs reach the transport; every rejection is fixed text and happens before input is read. Commit: `feat(jwt)!: accept only well-formed https JWKS URLs`.
 
