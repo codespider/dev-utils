@@ -484,9 +484,16 @@ pull request to `main` and every push to `main`:
 - **Quality:** `uv lock --check`, `uv sync --locked`, Ruff lint, Ruff format
   check and mypy.
 - **Tests:** `uv run pytest -q -rs` with uv offline, on Ubuntu 24.04 (x86_64)
-  with Python 3.14 and 3.15, and on macOS 26 (arm64) with Python 3.14.
+  with Python 3.14 and 3.15. The Python 3.14 job also installs zsh, so the
+  README shell function runs under both bash and zsh.
 - **Packaging:** `uv run pytest -m packaging -rs` and `uv build`.
 - **CI result:** passes only when all of the above passed.
+
+macOS is not part of required CI, because hosted macOS arm64 runners can wait
+a long time for capacity. The [macOS compatibility
+workflow](.github/workflows/macos.yml) runs the same test suite on macOS 26
+(arm64) with Python 3.14. It runs only when started by hand from the Actions
+tab, and its result does not affect `CI result`.
 
 The locked environment (`uv sync --locked`) is what the quality checks and
 tests run in. The packaging tests additionally install the built wheel into
@@ -497,11 +504,17 @@ is enforced by the test suite itself, not by uv's offline mode.
 Tests that need an external tool are always collected. If the tool is
 missing, they are skipped with a reason, which `-rs` shows. When the `CI`
 environment variable is set (and is not `false` or `0`), a missing required
-tool fails instead: `uv` and `bash` everywhere, and `zsh` on macOS.
+tool fails instead: `uv` and `bash` everywhere, and `zsh` on macOS. Setting
+`DEV_UTILS_REQUIRE_ZSH=true` makes a missing `zsh` fail on any platform; the
+Python 3.14 CI job sets it.
 
-**Tested platforms.** Python 3.14 on macOS (arm64) has been verified locally.
-Linux and Python 3.15 will be listed here once their CI jobs have passed.
-Windows is not tested.
+**Tested platforms.**
+
+- Linux: Ubuntu 24.04 (x86_64) with Python 3.14 and 3.15, on every pull
+  request and push to `main`.
+- macOS: Apple Silicon with Python 3.14, verified locally. The manual macOS
+  compatibility workflow can repeat this on a hosted runner.
+- Windows is not tested.
 
 ### Dependency auditing
 
@@ -543,7 +556,7 @@ after release. Security updates are not delayed. Update pull requests run the
 same CI checks and are never merged automatically.
 
 uv is pinned in the workflows together with the SHA-256 checksums of its
-release archives. Update the version and checksums together, in both
+release archives. Update the version and checksums together, in all three
 workflow files.
 
 Recommended repository settings include Dependency graph,
