@@ -1,0 +1,93 @@
+# Audits every package in uv.lock (runtime and development, all platform
+# and Python-version variants) against the OSV advisory database.
+#
+# Deliberately separate from CI: it depends on an external service and on
+# advisories published after a commit, so it is not part of "CI result".
+# Only package names and versions are sent to OSV.
+
+name: Dependency audit
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - pyproject.toml
+      - uv.lock
+      - .github/workflows/audit.yml
+  push:
+    branches: [main]
+  schedule:
+    # Mondays 03:30 UTC = 09:00 IST (Asia/Kolkata). Runs on main only.
+    - cron: "30 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Same uv pin and Linux checksum as ci.yml; update all three workflows together.
+  PINNED_UV_VERSION: "0.14.0"
+  PINNED_UV_SHA256_LINUX_X64: "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"
+  UV_PYTHON_DOWNLOADS: never
+  UV_PYTHON_PREFERENCE: only-system
+
+jobs:
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        id: py
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.PINNED_UV_VERSION }}
+          checksum: ${{ env.PINNED_UV_SHA256_LINUX_X64 }}
+          require-checksums: true
+          python-version: "3.14"
+          enable-cache: true
+
+      - name: Bind uv to the setup-python interpreter
+        env:
+          PYTHON_PATH: ${{ steps.py.outputs.python-path }}
+        run: echo "UV_PYTHON=${PYTHON_PATH}" >> "$GITHUB_ENV"
+
+      - name: Show environment
+        run: |
+          python --version
+          uv --version
+          uname -srm
+
+      # uv audit exits 0 when clean, 1 when advisories affect a locked
+      # version, and 2 when it cannot complete (service, network or other
+      # error). Both failure kinds fail the job with distinct messages.
+      - name: Audit locked dependencies
+        run: |
+          rc=0
+          uv audit --locked --preview-features audit-command || rc=$?
+          case "${rc}" in
+            0)
+              echo "No known vulnerabilities in uv.lock."
+              ;;
+            1)
+              echo "::error title=Dependency audit::Known vulnerabilities in uv.lock. See the log above for packages, advisory IDs and fixed versions; see 'Dependency auditing' in README.md."
+              ;;
+            *)
+              echo "::error title=Dependency audit::The audit could not complete (uv exit ${rc}): advisory service, network or execution error. This is not a vulnerability finding; re-run the job."
+              ;;
+          esac
+          exit "${rc}"

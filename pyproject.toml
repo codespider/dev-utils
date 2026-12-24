@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Command-line utilities for Git repository management, safe branch cleanup and JWT inspection and verification."
 readme = "README.md"
 authors = [{ name = "karthik", email = "karthikkannan@gmail.com" }]
-requires-python = ">=3.13"
+requires-python = ">=3.14"
 license = "MIT"
 keywords = ["git", "cli", "jwt", "jwks", "branch-cleanup", "repository"]
 classifiers = [
@@ -12,7 +12,8 @@ classifiers = [
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Software Development :: Version Control :: Git",
     "Topic :: Utilities",
 ]
@@ -52,13 +53,13 @@ packages = ["git_branch_cleanup", "git_common", "repo_organizer"]
 "" = "src"
 
 [tool.ruff]
-target-version = "py313"
+target-version = "py314"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "BLE"]
 
 [tool.mypy]
-python_version = "3.13"
+python_version = "3.14"
 warn_unused_configs = true
 warn_return_any = true
 warn_unused_ignores = true

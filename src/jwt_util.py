@@ -151,7 +151,7 @@ def format_timestamp_fields(payload: dict[str, Any]) -> dict[str, Any]:
                     "raw": value,
                     "iso": iso,
                 }
-            except (TypeError, ValueError, OverflowError, OSError):
+            except TypeError, ValueError, OverflowError, OSError:
                 # Not an integer epoch, or outside the platform's time range.
                 formatted[key] = value
         else:
@@ -599,7 +599,7 @@ def cli(
         if debug:
             traceback.print_exception(exc, file=sys.stderr)
         raise
-    except (click.ClickException, click.exceptions.Exit, click.Abort):
+    except click.ClickException, click.exceptions.Exit, click.Abort:
         raise
     except Exception as exc:
         # Public boundary: an unexpected error is a defect. Report only its

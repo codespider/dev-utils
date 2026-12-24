@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from conftest import CHECKOUT
+from helpers import env_flag, require_tool
 from organizer_support import init_repo
 
 from repo_organizer import pull, status, urls
@@ -57,17 +58,35 @@ def shell_env(tmp_path, code_root):
     return env, bin_dir
 
 
-# Shell name -> absolute path, for the shells installed on this machine.
-SHELLS = {name: path for name in ("bash", "zsh") if (path := shutil.which(name))}
+# Every shell case is always collected; a missing shell is decided at run time.
+SHELLS = ("bash", "zsh")
+
+
+REQUIRE_ZSH = "DEV_UTILS_REQUIRE_ZSH"
+
+
+def shell_path(shell: str) -> str:
+    """Bash is required in CI everywhere, zsh in CI only on macOS (it ships there).
+
+    Setting DEV_UTILS_REQUIRE_ZSH (as the designated Linux CI job does) makes
+    zsh required on any platform, in or out of CI. Otherwise a missing shell
+    is reported as a skip.
+    """
+    return require_tool(
+        shell,
+        required_in_ci=shell == "bash" or sys.platform == "darwin",
+        required=shell == "zsh" and env_flag(REQUIRE_ZSH),
+    )
 
 
 def run_rcd(shell: str, env: dict, start: Path, extra: dict | None = None):
+    path = shell_path(shell)
     probe = 'rcd\nrc=$?\necho "PWD=$PWD"\necho "STATUS=$rc"\n'
     script = f'{rcd_function()}\ncd "{start}"\n{probe}'
     if shell == "bash":
-        argv = [SHELLS[shell], "--noprofile", "--norc", "-c", script]
+        argv = [path, "--noprofile", "--norc", "-c", script]
     else:
-        argv = [SHELLS[shell], "-f", "-c", script]
+        argv = [path, "-f", "-c", script]
     proc = subprocess.run(
         argv, env={**env, **(extra or {})}, capture_output=True, text=True
     )
@@ -114,6 +133,49 @@ def test_rcd_without_fzf(shell, shell_env, code_root, tmp_path):
     assert "fzf is required" in err
     assert out["STATUS"] == "1"
     assert Path(out["PWD"]).resolve() == tmp_path.resolve()
+
+
+FAIL, SKIP = pytest.fail.Exception, pytest.skip.Exception
+
+
+@pytest.mark.parametrize(
+    ("platform", "shell", "ci", "require_zsh", "outcome"),
+    [
+        # Ordinary Linux CI job: bash required, zsh optional.
+        ("linux", "bash", "true", None, FAIL),
+        ("linux", "zsh", "true", None, SKIP),
+        ("linux", "zsh", "true", "false", SKIP),
+        ("linux", "zsh", "true", "0", SKIP),
+        # Designated Linux CI job: zsh explicitly requested.
+        ("linux", "zsh", "true", "true", FAIL),
+        ("linux", "bash", "true", "true", FAIL),
+        # macOS CI: both shells required.
+        ("darwin", "bash", "true", None, FAIL),
+        ("darwin", "zsh", "true", None, FAIL),
+        ("darwin", "zsh", "true", "false", FAIL),
+        # Local development: missing shells skip unless zsh is requested.
+        ("linux", "bash", None, None, SKIP),
+        ("linux", "zsh", None, None, SKIP),
+        ("darwin", "bash", None, None, SKIP),
+        ("darwin", "zsh", None, None, SKIP),
+        ("darwin", "zsh", "false", None, SKIP),
+        ("linux", "bash", "0", None, SKIP),
+        ("linux", "zsh", "false", "true", FAIL),
+        ("darwin", "zsh", None, "1", FAIL),
+    ],
+)
+def test_missing_shell_policy(
+    tmp_path, monkeypatch, platform, shell, ci, require_zsh, outcome
+):
+    monkeypatch.setenv("PATH", str(tmp_path))  # no shells on PATH
+    monkeypatch.setattr(sys, "platform", platform)
+    for name, value in (("CI", ci), (REQUIRE_ZSH, require_zsh)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    with pytest.raises(outcome, match=shell):
+        shell_path(shell)
 
 
 def organizer_section() -> str:

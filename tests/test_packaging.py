@@ -23,6 +23,7 @@ import jwt
 import pytest
 from conftest import CHECKOUT, git
 from cryptography.hazmat.primitives.asymmetric import rsa
+from helpers import require_tool
 from jwt.algorithms import RSAAlgorithm
 
 pytestmark = pytest.mark.packaging
@@ -30,10 +31,8 @@ pytestmark = pytest.mark.packaging
 
 @pytest.fixture(scope="module")
 def uv() -> str:
-    path = shutil.which("uv")
-    if path is None:
-        pytest.skip("uv is not installed")
-    return path
+    # Required in CI: the packaging suite must never pass there by skipping.
+    return require_tool("uv", required_in_ci=True)
 
 
 def _unsigned_token() -> str:
@@ -491,7 +490,7 @@ def test_wheel_descriptive_metadata(wheel: Path) -> None:
     lines = headers.splitlines()
     assert "Name: dev-utils" in lines
     assert "Version: 0.1.0" in lines
-    assert "Requires-Python: >=3.13" in lines
+    assert "Requires-Python: >=3.14" in lines
     assert (
         "Summary: Command-line utilities for Git repository management, safe "
         "branch cleanup and JWT inspection and verification."
@@ -506,12 +505,15 @@ def test_wheel_descriptive_metadata(wheel: Path) -> None:
     classifiers = [
         ln.removeprefix("Classifier: ") for ln in lines if ln.startswith("Classifier: ")
     ]
-    assert "Programming Language :: Python :: 3.13" in classifiers
+    assert "Programming Language :: Python :: 3.14" in classifiers
     assert "Programming Language :: Python :: 3 :: Only" in classifiers
     minors = [
         c for c in classifiers if c.startswith("Programming Language :: Python :: 3.")
     ]
-    assert minors == ["Programming Language :: Python :: 3.13"], classifiers
+    assert minors == [
+        "Programming Language :: Python :: 3.14",
+        "Programming Language :: Python :: 3.15",
+    ], classifiers
     assert not any(
         c.startswith(("License ::", "Operating System ::", "Development Status ::"))
         for c in classifiers

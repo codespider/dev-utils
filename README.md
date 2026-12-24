@@ -1,4 +1,7 @@
 # dev-utils
+
+[![CI](https://github.com/codespider/dev-utils/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/codespider/dev-utils/actions/workflows/ci.yml?query=branch%3Amain)
+
 Developer Utility scripts and tools
 
 ## JWT decoder (CLI)
@@ -6,7 +9,7 @@ Inspect JWTs from the terminal, and optionally verify them against a JWKS.
 
 - Install with pipx (from Git):
   ```bash
-  pipx install --python "$(uv python find 3.13)" "git+https://github.com/codespider/dev-utils.git@main"
+  pipx install --python "$(uv python find 3.14)" "git+https://github.com/codespider/dev-utils.git@main"
   ```
 
 **Inspection (default).** `jwt-decode` decodes and prints the header and
@@ -428,7 +431,7 @@ original only as a behavioural reference; no code was copied. To migrate:
 
 ## Development
 
-Requires Python 3.13 or newer and [uv](https://docs.astral.sh/uv/).
+Requires Python 3.14 or newer and [uv](https://docs.astral.sh/uv/).
 `pyproject.toml` and `uv.lock` are the only dependency definitions.
 
 - **Runtime dependencies** (installed with the package): `click` and
@@ -445,6 +448,7 @@ uv sync --locked
 Quality checks. These run **offline** once the environment is synced:
 
 ```bash
+uv lock --check
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy src tests
@@ -471,3 +475,90 @@ local Git repositories and simulated JWKS responses. They never read or change
 your Git configuration, your repositories or your installed tools. Packaging
 tests are opt-in because they build the package and install it into temporary
 virtual environments.
+
+### Continuous integration
+
+The [CI workflow](.github/workflows/ci.yml) runs the commands above on every
+pull request to `main` and every push to `main`:
+
+- **Quality:** `uv lock --check`, `uv sync --locked`, Ruff lint, Ruff format
+  check and mypy.
+- **Tests:** `uv run pytest -q -rs` with uv offline, on Ubuntu 24.04 (x86_64)
+  with Python 3.14 and 3.15. The Python 3.14 job also installs zsh, so the
+  README shell function runs under both bash and zsh.
+- **Packaging:** `uv run pytest -m packaging -rs` and `uv build`.
+- **CI result:** passes only when all of the above passed.
+
+macOS is not part of required CI, because hosted macOS arm64 runners can wait
+a long time for capacity. The [macOS compatibility
+workflow](.github/workflows/macos.yml) runs the same test suite on macOS 26
+(arm64) with Python 3.14. It runs only when started by hand from the Actions
+tab, and its result does not affect `CI result`.
+
+The locked environment (`uv sync --locked`) is what the quality checks and
+tests run in. The packaging tests additionally install the built wheel into
+fresh virtual environments, resolving `click` and `pyjwt[crypto]` from the
+package index using the declared constraints. Offline application behaviour
+is enforced by the test suite itself, not by uv's offline mode.
+
+Tests that need an external tool are always collected. If the tool is
+missing, they are skipped with a reason, which `-rs` shows. When the `CI`
+environment variable is set (and is not `false` or `0`), a missing required
+tool fails instead: `uv` and `bash` everywhere, and `zsh` on macOS. Setting
+`DEV_UTILS_REQUIRE_ZSH=true` makes a missing `zsh` fail on any platform; the
+Python 3.14 CI job sets it.
+
+**Tested platforms.**
+
+- Linux: Ubuntu 24.04 (x86_64) with Python 3.14 and 3.15, on every pull
+  request and push to `main`.
+- macOS: Apple Silicon with Python 3.14, verified locally. The manual macOS
+  compatibility workflow can repeat this on a hosted runner.
+- Windows is not tested.
+
+### Dependency auditing
+
+```bash
+uv audit --locked   # needs network access
+```
+
+The audit checks every locked package, including runtime, development and
+platform-specific dependencies, against the [OSV](https://osv.dev) advisory
+database. Only package names and versions are sent. The
+[Dependency audit workflow](.github/workflows/audit.yml) runs it for pull
+requests that change `pyproject.toml` or `uv.lock`, on pushes to `main`,
+weekly (Mondays 09:00 IST) and on demand. It is reported separately from
+`CI result`.
+
+If the audit fails:
+
+1. If it reports **known vulnerabilities**, see which dependency pulls the
+   package in with `uv tree --invert --package <name>`.
+2. Update just that package with `uv lock --upgrade-package <name>`, run the
+   checks above and open a pull request.
+3. If it reports that it **could not complete**, the advisory service or
+   network failed. Re-run the job; this is not a finding.
+
+Advisories are never ignored by default. If one must be, list its single ID
+under `[tool.uv.audit] ignore` in `pyproject.toml` with a comment explaining
+why.
+
+GitHub disables scheduled workflows after 60 days without repository
+activity; re-enable the audit from the Actions tab if that happens.
+
+### Dependency updates
+
+Dependabot proposes updates weekly (Mondays 09:00 IST), for the Python
+dependencies in `pyproject.toml` and `uv.lock` and for the GitHub Actions used
+by the workflows. Minor and patch updates are grouped per ecosystem, major
+updates arrive as separate pull requests, and routine updates wait 7 days
+after release. Security updates are not delayed. Update pull requests run the
+same CI checks and are never merged automatically.
+
+uv is pinned in the workflows together with the SHA-256 checksums of its
+release archives. Update the version and checksums together, in all three
+workflow files.
+
+Recommended repository settings include Dependency graph,
+Dependabot alerts, Dependabot security updates and
+`CI result` as a required status check for `main`.
