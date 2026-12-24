@@ -29,10 +29,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # Same uv pin and checksum policy as ci.yml; update both files together.
+  # Same uv pin and Linux checksum as ci.yml; update all three workflows together.
   PINNED_UV_VERSION: "0.14.0"
   PINNED_UV_SHA256_LINUX_X64: "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"
-  PINNED_UV_SHA256_MACOS_ARM64: "9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1"
   UV_PYTHON_DOWNLOADS: never
   UV_PYTHON_PREFERENCE: only-system
 
@@ -57,7 +56,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.PINNED_UV_VERSION }}
-          checksum: ${{ runner.os == 'macOS' && env.PINNED_UV_SHA256_MACOS_ARM64 || env.PINNED_UV_SHA256_LINUX_X64 }}
+          checksum: ${{ env.PINNED_UV_SHA256_LINUX_X64 }}
           require-checksums: true
           python-version: "3.14"
           enable-cache: true

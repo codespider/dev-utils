@@ -25,10 +25,10 @@ concurrency:
 env:
   # uv is pinned and its download is verified against these SHA-256 values
   # (from the uv 0.14.0 GitHub release .sha256 assets, matching the release
-  # asset digests). Update the version and both checksums together.
+  # asset digest). Every job here runs on Linux x86_64. Update the version
+  # and checksum together with audit.yml and macos.yml.
   PINNED_UV_VERSION: "0.14.0"
   PINNED_UV_SHA256_LINUX_X64: "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"
-  PINNED_UV_SHA256_MACOS_ARM64: "9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1"
   # uv may only use the interpreter provided by actions/setup-python.
   UV_PYTHON_DOWNLOADS: never
   UV_PYTHON_PREFERENCE: only-system
@@ -59,7 +59,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.PINNED_UV_VERSION }}
-          checksum: ${{ runner.os == 'macOS' && env.PINNED_UV_SHA256_MACOS_ARM64 || env.PINNED_UV_SHA256_LINUX_X64 }}
+          checksum: ${{ env.PINNED_UV_SHA256_LINUX_X64 }}
           require-checksums: true
           python-version: ${{ env.EXPECTED_PYTHON }}
           enable-cache: true
@@ -125,26 +125,26 @@ jobs:
           fi
 
   tests:
-    name: Tests (${{ matrix.os }}, Python ${{ matrix.python }})
-    runs-on: ${{ matrix.os }}
+    name: Tests (ubuntu-24.04, Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
+        # require-zsh designates the job that must run the README shell
+        # function under zsh as well as bash (macOS is covered separately by
+        # the manual macos.yml workflow).
         include:
-          - os: ubuntu-24.04
-            python: "3.14"
-            arch: X64
-          - os: ubuntu-24.04
-            python: "3.15"
-            arch: X64
-          - os: macos-26
-            python: "3.14"
-            arch: ARM64
+          - python: "3.14"
+            require-zsh: true
+          - python: "3.15"
+            require-zsh: false
     env:
       UV_LOCKED: "1"
       EXPECTED_PYTHON: ${{ matrix.python }}
-      EXPECTED_ARCH: ${{ matrix.arch }}
+      EXPECTED_ARCH: X64
+      # Read by the tests: when true, a missing zsh fails instead of skipping.
+      DEV_UTILS_REQUIRE_ZSH: ${{ matrix.require-zsh }}
     steps:
       - name: Check out repository
         id: checkout
@@ -162,7 +162,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.PINNED_UV_VERSION }}
-          checksum: ${{ runner.os == 'macOS' && env.PINNED_UV_SHA256_MACOS_ARM64 || env.PINNED_UV_SHA256_LINUX_X64 }}
+          checksum: ${{ env.PINNED_UV_SHA256_LINUX_X64 }}
           require-checksums: true
           python-version: ${{ env.EXPECTED_PYTHON }}
           enable-cache: true
@@ -180,6 +180,15 @@ jobs:
           uname -srm
           echo "UV_PYTHON=${UV_PYTHON}"
           uv python find
+
+      - name: Install zsh
+        if: ${{ matrix.require-zsh }}
+        run: |
+          if ! command -v zsh >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends zsh
+          fi
+          zsh --version
 
       - name: Install locked dependencies
         run: uv sync --locked
@@ -240,7 +249,7 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.PINNED_UV_VERSION }}
-          checksum: ${{ runner.os == 'macOS' && env.PINNED_UV_SHA256_MACOS_ARM64 || env.PINNED_UV_SHA256_LINUX_X64 }}
+          checksum: ${{ env.PINNED_UV_SHA256_LINUX_X64 }}
           require-checksums: true
           python-version: ${{ env.EXPECTED_PYTHON }}
           enable-cache: true
