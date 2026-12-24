@@ -1,20 +1,29 @@
 """Behavioural tests for the ``jwt-decode`` command.
 
 Tokens are synthetic. The RSA key pair is generated in memory for each test
-module and never written to disk. JWKS retrieval is always simulated, and every
-URL uses the reserved ``.invalid`` top-level domain, so no test can reach a
-real identity provider.
+module and never written to disk. Every URL uses the reserved ``.invalid``
+top-level domain.
+
+JWKS retrieval is simulated below the standard library's HTTP client by
+``FakeHTTPSConnection``, so the real urllib handler chain and ``http.client``
+response parsing run while no socket is ever opened. An autouse network guard
+records and refuses any real resolution or connection attempt and fails the
+test at teardown if one was made, even when the application caught the error.
 """
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
+import os
+import socket
+import ssl
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -89,25 +98,262 @@ def keys() -> KeyPair:
     return KeyPair(private, jwk)
 
 
+# ---- network isolation and simulated HTTPS -----------------------------------
+
+
+@pytest.fixture(autouse=True)
+def network_guard(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+    """Refuse and record every real network attempt; fail at teardown if any.
+
+    Raising alone is not enough: the command's error handling would turn the
+    refusal into an ordinary ``Error:`` line and a failure-path test could
+    still pass. The recorded attempts are therefore asserted after the test.
+
+    Proxy configuration is isolated too: inherited ``*_proxy`` variables are
+    removed, and urllib is prevented from reading the operating system's
+    proxy settings (``_scproxy`` on macOS), so tests behave identically on
+    every machine. Proxy tests set the variables they need explicitly.
+    """
+    attempts: list[str] = []
+
+    def refuse(name: str) -> Callable[..., Any]:
+        def blocked(*args: object, **kwargs: object) -> Any:
+            attempts.append(name)
+            raise OSError(f"network access blocked by the test guard ({name})")
+
+        return blocked
+
+    monkeypatch.setattr(socket, "getaddrinfo", refuse("getaddrinfo"))
+    monkeypatch.setattr(socket, "gethostbyname", refuse("gethostbyname"))
+    monkeypatch.setattr(socket, "create_connection", refuse("create_connection"))
+    monkeypatch.setattr(socket.socket, "connect", refuse("socket.connect"))
+    monkeypatch.setattr(socket.socket, "connect_ex", refuse("socket.connect_ex"))
+    for name in list(os.environ):
+        if name.lower().endswith("_proxy"):
+            monkeypatch.delenv(name)
+    monkeypatch.setattr(
+        urllib.request, "getproxies", urllib.request.getproxies_environment
+    )
+    bypass_environment = urllib.request.proxy_bypass_environment  # type: ignore[attr-defined]
+    monkeypatch.setattr(urllib.request, "proxy_bypass", bypass_environment)
+    yield attempts
+    assert attempts == [], f"real network access was attempted: {attempts}"
+
+
+TUNNEL_OK = b"HTTP/1.1 200 Connection established\r\n\r\n"
+
+
+def http_response(
+    body: bytes = b"",
+    *,
+    status: int = 200,
+    reason: str = "OK",
+    headers: Mapping[str, str] | None = None,
+    content_length: int | None = -1,
+    chunked: bool = False,
+) -> bytes:
+    """Build raw HTTP/1.1 response bytes.
+
+    ``content_length=-1`` declares the true body length, ``None`` omits the
+    header (close-delimited body), and any other value is declared verbatim,
+    so a test can understate or overstate the size.
+    """
+    lines = [f"HTTP/1.1 {status} {reason}"]
+    lines += [f"{name}: {value}" for name, value in (headers or {}).items()]
+    if chunked:
+        lines.append("Transfer-Encoding: chunked")
+        size = 65536
+        parts = [body[i : i + size] for i in range(0, len(body), size)]
+        payload = b"".join(b"%x\r\n%s\r\n" % (len(p), p) for p in parts) + b"0\r\n\r\n"
+    else:
+        if content_length is not None:
+            declared = len(body) if content_length == -1 else content_length
+            lines.append(f"Content-Length: {declared}")
+        lines.append("Connection: close")
+        payload = body
+    return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + payload
+
+
+@dataclass
+class Reply:
+    """What the simulated server does for one connection."""
+
+    raw: bytes = b""
+    connect_error: BaseException | None = None
+    #: Raised once ``raw`` is exhausted, instead of end-of-file.
+    read_error: BaseException | None = None
+    tunnel: bytes = TUNNEL_OK
+
+
+class _ReplyStream(io.RawIOBase):
+    def __init__(self, data: bytes, error: BaseException | None) -> None:
+        self._data = memoryview(data)
+        self._error = error
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        if not self._data:
+            if self._error is not None:
+                raise self._error
+            return 0
+        size = min(len(buffer), len(self._data))
+        buffer[:size] = self._data[:size]
+        self._data = self._data[size:]
+        return size
+
+
+class FakeSocket:
+    """A socket stand-in: records what is sent and serves canned bytes.
+
+    Each ``makefile`` call returns a reader over the next queued chunk, so a
+    proxy's ``CONNECT`` reply and the HTTP response are read separately, as
+    they would be on a real connection.
+    """
+
+    def __init__(self, chunks: list[tuple[bytes, BaseException | None]]) -> None:
+        self._chunks = chunks
+        self.sent = bytearray()
+        self.closed = False
+        self.readers: list[io.BufferedReader[_ReplyStream]] = []
+
+    def sendall(self, data: bytes) -> None:
+        self.sent += data
+
+    def makefile(self, mode: str = "rb", *args: object, **kwargs: object) -> Any:
+        data, error = self._chunks.pop(0) if self._chunks else (b"", None)
+        reader = io.BufferedReader(_ReplyStream(data, error))
+        self.readers.append(reader)
+        return reader
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@dataclass
+class FakeNetwork:
+    """Records every simulated HTTPS connection and serves configured replies."""
+
+    responder: Callable[[], Reply] = Reply
+    connections: list[FakeHTTPSConnection] = field(default_factory=list)
+
+    def serve(self, reply: Reply) -> None:
+        self.responder = lambda: reply
+
+    def serve_body(self, body: bytes, **kwargs: Any) -> None:
+        self.serve(Reply(http_response(body, **kwargs)))
+
+    def serve_json(self, document: Any) -> None:
+        self.serve_body(json.dumps(document).encode())
+
+    @property
+    def requests(self) -> list[str]:
+        """The request heads sent over all connections, excluding CONNECT."""
+        heads = []
+        for conn in self.connections:
+            for head in bytes(conn.fake_socket.sent).split(b"\r\n\r\n"):
+                if head and not head.startswith(b"CONNECT "):
+                    heads.append(head.decode("latin-1"))
+        return heads
+
+
+class FakeHTTPSConnection(http.client.HTTPSConnection):
+    """``HTTPSConnection`` that never touches the network.
+
+    The ``https`` fixture makes urllib's ``HTTPSHandler`` open this class
+    instead of the real one, so the real handler chain, connection set-up,
+    request serialisation, proxy tunnelling and response parsing all run.
+    Only ``connect`` is replaced: it records the TLS settings the real class
+    would apply, then installs a ``FakeSocket``.
+    """
+
+    network: FakeNetwork
+
+    def connect(self) -> None:
+        conn: Any = self  # private http.client attributes are untyped
+        self.network.connections.append(self)
+        reply = self.network.responder()
+        self.fake_socket = FakeSocket([])
+        if reply.connect_error is not None:
+            raise reply.connect_error
+        tunnel_host: str | None = conn._tunnel_host
+        self.server_hostname: str = tunnel_host or self.host
+        self.tls_context: ssl.SSLContext = conn._context
+        chunks: list[tuple[bytes, BaseException | None]] = [
+            (reply.raw, reply.read_error)
+        ]
+        if tunnel_host:
+            chunks.insert(0, (reply.tunnel, None))
+        self.fake_socket = FakeSocket(chunks)
+        conn.sock = self.fake_socket
+        if tunnel_host:
+            conn._tunnel()
+
+    @property
+    def tunnel_host(self) -> str | None:
+        conn: Any = self
+        host: str | None = conn._tunnel_host
+        return host
+
+    @property
+    def response_closed(self) -> bool:
+        """Whether the reader for the HTTP response (not CONNECT) was closed."""
+        return self.fake_socket.readers[-1].closed
+
+
 @pytest.fixture
-def jwks(monkeypatch: pytest.MonkeyPatch, keys: KeyPair) -> dict[str, Any]:
+def https(monkeypatch: pytest.MonkeyPatch) -> FakeNetwork:
+    """Route every urllib HTTPS connection to a ``FakeNetwork``.
+
+    ``http.client.HTTPSConnection`` itself is not replaced, because its
+    ``__init__`` calls ``super(HTTPSConnection, self)`` through the module
+    global. Instead ``HTTPSHandler.https_open`` is given the subclass, exactly
+    as the standard library does with the real class.
+    """
+    network = FakeNetwork()
+
+    class Connection(FakeHTTPSConnection):
+        pass
+
+    Connection.network = network
+
+    def https_open(
+        handler: urllib.request.HTTPSHandler, req: urllib.request.Request
+    ) -> http.client.HTTPResponse:
+        context: ssl.SSLContext = handler._context  # type: ignore[attr-defined]
+        response: http.client.HTTPResponse = handler.do_open(
+            Connection, req, context=context
+        )
+        return response
+
+    monkeypatch.setattr(urllib.request.HTTPSHandler, "https_open", https_open)
+    return network
+
+
+@pytest.fixture
+def jwks(https: FakeNetwork, keys: KeyPair) -> dict[str, Any]:
     """Serve a JWKS containing the test key; the dict may be edited by a test."""
     document: dict[str, Any] = {"keys": [keys.jwk]}
-    monkeypatch.setattr(jwt.PyJWKClient, "fetch_data", lambda self: document)
+    https.responder = lambda: Reply(http_response(json.dumps(document).encode()))
     return document
 
 
-@pytest.fixture
-def urlopen_calls(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
-    """Fail the test if anything tries to open a URL."""
-    calls: list[str] = []
+def test_network_guard_refuses_and_records(network_guard: list[str]) -> None:
+    for attempt in (
+        lambda: socket.getaddrinfo("jwks.example.invalid", 443),
+        lambda: socket.create_connection(("192.0.2.1", 443)),
+        lambda: urllib.request.urlopen("https://jwks.example.invalid/keys"),
+    ):
+        with pytest.raises(OSError):
+            attempt()
+    assert network_guard == ["getaddrinfo", "create_connection", "create_connection"]
+    network_guard.clear()  # the attempts above were deliberate
 
-    def forbidden(request: object, *args: object, **kwargs: object) -> None:
-        calls.append(str(getattr(request, "full_url", request)))
-        raise AssertionError("unexpected network access")
 
-    monkeypatch.setattr(urllib.request, "urlopen", forbidden)
-    yield calls
+def test_network_guard_isolates_proxy_configuration() -> None:
+    assert not [name for name in os.environ if name.lower().endswith("_proxy")]
+    assert urllib.request.getproxies() == {}
 
 
 def valid_claims(**overrides: Any) -> dict[str, Any]:
@@ -325,23 +571,25 @@ def test_pretty_time_is_the_default_and_explicit() -> None:
 
 
 def test_inspection_accepts_expired_signed_token(
-    keys: KeyPair, urlopen_calls: list[str]
+    keys: KeyPair, https: FakeNetwork
 ) -> None:
     token = keys.sign(valid_claims(exp=int(time.time()) - 600))
     result = run(token)
     assert result.exit_code == 0, result
     assert payload_of(result.stdout)["sub"] == "user-1"
+    assert https.connections == []
 
 
-def test_inspection_ignores_verification_options(urlopen_calls: list[str]) -> None:
+def test_inspection_ignores_verification_options(https: FakeNetwork) -> None:
     token = unsigned({"aud": "a", "iss": "x"})
     result = run("--jwks", JWKS_URL, "--aud", "b", "--iss", "y", token)
     assert result.exit_code == 0, result
-    assert urlopen_calls == []
+    assert https.connections == []
 
 
-def test_explicit_no_verify(urlopen_calls: list[str]) -> None:
+def test_explicit_no_verify(https: FakeNetwork) -> None:
     assert run("--no-verify", unsigned({"sub": "x"})).exit_code == 0
+    assert https.connections == []
 
 
 # ---- verification ------------------------------------------------------------
@@ -438,28 +686,22 @@ def test_malformed_jwks_document(
 @pytest.mark.parametrize(
     "error",
     [
-        urllib.error.URLError("connection refused"),
+        ConnectionRefusedError("connection refused"),
         TimeoutError("timed out"),
     ],
-    ids=["url-error", "timeout"],
+    ids=["connection-refused", "timeout"],
 )
 def test_unavailable_jwks_endpoint(
-    monkeypatch: pytest.MonkeyPatch, keys: KeyPair, error: Exception
+    https: FakeNetwork, keys: KeyPair, error: Exception
 ) -> None:
-    def failing(*args: object, **kwargs: object) -> None:
-        raise error
-
-    monkeypatch.setattr(urllib.request, "urlopen", failing)
+    https.serve(Reply(connect_error=error))
     token = keys.sign(valid_claims())
     assert_expected_failure(run("--verify", "--jwks", JWKS_URL, token), token)
+    assert https.connections
 
 
-def test_non_json_jwks_response(monkeypatch: pytest.MonkeyPatch, keys: KeyPair) -> None:
-    monkeypatch.setattr(
-        urllib.request,
-        "urlopen",
-        lambda *args, **kwargs: io.BytesIO(b"<html>not json</html>"),
-    )
+def test_non_json_jwks_response(https: FakeNetwork, keys: KeyPair) -> None:
+    https.serve_body(b"<html>not json</html>")
     token = keys.sign(valid_claims())
     assert_expected_failure(run("--verify", "--jwks", JWKS_URL, token), token)
 
@@ -615,33 +857,19 @@ def test_disallowed_algorithm_message(jwks: dict[str, Any]) -> None:
     ],
 )
 def test_malformed_jwks_messages(
-    monkeypatch: pytest.MonkeyPatch, keys: KeyPair, document: Any, expected: str
+    https: FakeNetwork, keys: KeyPair, document: Any, expected: str
 ) -> None:
-    monkeypatch.setattr(jwt.PyJWKClient, "fetch_data", lambda self: document)
+    https.serve_json(document)
     result = run("--verify", "--jwks", JWKS_URL, keys.sign(valid_claims()))
     assert result.stderr == expected
     assert result.exit_code == 1
 
 
-def test_non_json_jwks_message(monkeypatch: pytest.MonkeyPatch, keys: KeyPair) -> None:
-    body = f"<html>{SENTINEL}</html>".encode()
-    monkeypatch.setattr(
-        urllib.request, "urlopen", lambda *args, **kwargs: io.BytesIO(body)
-    )
+def test_non_json_jwks_message(https: FakeNetwork, keys: KeyPair) -> None:
+    https.serve_body(f"<html>{SENTINEL}</html>".encode())
     result = run("--verify", "--jwks", JWKS_URL, keys.sign(valid_claims()))
     assert result.stderr == JWKS_NOT_JSON
     assert_no_leak(result, SENTINEL)
-
-
-@pytest.fixture
-def no_sockets(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make any attempted TCP connection fail the test loudly."""
-    import socket
-
-    def refuse(*args: object, **kwargs: object) -> None:
-        raise AssertionError("unexpected network connection")
-
-    monkeypatch.setattr(socket, "create_connection", refuse)
 
 
 @pytest.mark.parametrize(
@@ -657,22 +885,19 @@ def no_sockets(monkeypatch: pytest.MonkeyPatch) -> None:
     ids=["password", "non-numeric-port", "no-scheme", "no-scheme-userinfo"],
 )
 def test_invalid_jwks_url_is_not_echoed(
-    no_sockets: None, keys: KeyPair, url: str, expected: str
+    https: FakeNetwork, keys: KeyPair, url: str, expected: str
 ) -> None:
     result = run("--verify", "--jwks", url, keys.sign(valid_claims()))
     assert result.stderr == expected
     assert_no_leak(result, SENTINEL, url)
+    assert https.connections == []
 
 
 def test_unreachable_jwks_url_query_is_not_echoed(
-    monkeypatch: pytest.MonkeyPatch, keys: KeyPair
+    https: FakeNetwork, keys: KeyPair
 ) -> None:
     url = f"https://jwks.example.invalid/keys?access_token={SENTINEL}"
-
-    def failing(request: urllib.request.Request, *args: object, **kw: object) -> None:
-        raise urllib.error.URLError(f"cannot reach {request.full_url}")
-
-    monkeypatch.setattr(urllib.request, "urlopen", failing)
+    https.serve(Reply(connect_error=ConnectionRefusedError(f"cannot reach {url}")))
     result = run("--verify", "--jwks", url, keys.sign(valid_claims()))
     assert result.stderr == JWKS_UNREACHABLE
     assert_no_leak(result, SENTINEL)

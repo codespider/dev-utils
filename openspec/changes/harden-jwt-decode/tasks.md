@@ -19,11 +19,12 @@ Design references are to `design.md` sections (§) and decisions (D-n). Requirem
 
 ## 1. Baseline, network guard and transport fake
 
-- [ ] 1.1 Record the baseline on HEAD:
+- [x] 1.1 Record the baseline on HEAD:
   - `uv lock --check`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy src tests`, `uv run pytest -q` and `uv run pytest -m packaging` all exit 0;
   - note the pass and deselect counts for later comparison, without asserting them in tests;
   - record the pass counts of `tests/test_jwt_decode.py` and of the branch-cleanup and organizer test files (`test_apply`, `test_classification`, `test_cli_options`, `test_discovery`, `test_fixtures`, `test_git`, `test_policy`, `test_refresh`, `test_report`, `test_repo_*`).
-- [ ] 1.2 Record the intentionally changing tests for the final report (not in code). Each is updated explicitly, never deleted without replacement:
+  - Recorded at `b401578` (macOS arm64, Python 3.13.7): all gates exit 0; `pytest -q` 461 passed, 9 deselected; `pytest -m packaging` 9 passed; `test_jwt_decode` 152; `test_apply` 24, `test_classification` 13, `test_cli_options` 6, `test_discovery` 22, `test_fixtures` 4, `test_git` 21, `test_policy` 47, `test_refresh` 15, `test_report` 5, `test_repo_cli` 9, `test_repo_clone` 26, `test_repo_config` 12, `test_repo_discovery` 17, `test_repo_docs` 12, `test_repo_pull` 25, `test_repo_status` 12, `test_repo_urls` 39.
+- [x] 1.2 Record the intentionally changing tests for the final report (not in code). Each is updated explicitly, never deleted without replacement:
   - `test_help_lists_every_option`: `--verify / --no-verify` becomes two separate flags (D3);
   - `test_header_and_payload_rendering_is_exact`: `stderr == ""` becomes the warning;
   - `test_inspection_ignores_verification_options`: becomes the rejection tests;
@@ -36,7 +37,7 @@ Design references are to `design.md` sections (§) and decisions (D-n). Requirem
   - `test_disallowed_algorithm_message`: adds a zero-request assertion.
 
   Verify the list against `rg -n 'urlopen|PyJWKClient|fetch_data|stderr == ""|--verify / --no-verify' tests/test_jwt_decode.py`.
-- [ ] 1.3 Add to `tests/test_jwt_decode.py`, without changing application behaviour:
+- [x] 1.3 Add to `tests/test_jwt_decode.py`, without changing application behaviour:
   - an autouse network guard that makes `socket.getaddrinfo`, `socket.gethostbyname`, `socket.create_connection`, `socket.socket.connect` and `socket.socket.connect_ex` record the attempt and raise `OSError`, then asserts at teardown that nothing was recorded (so a caught exception still fails the test);
   - proxy isolation in the same fixture: remove every `*_proxy`/`*_PROXY` environment variable and replace `urllib.request.getproxies` and `urllib.request.proxy_bypass` with their `*_environment` variants, so neither inherited variables nor the macOS system proxy configuration are consulted;
   - a typed `FakeHTTPSConnection(http.client.HTTPSConnection)` whose `connect()` serves canned raw HTTP responses (including a `CONNECT` reply when tunnelling) or raises a configured exception, and which records each connection's host, port, tunnel target, TLS context and server host name, the raw request bytes, and whether its socket was closed (design §12);
