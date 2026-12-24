@@ -11,7 +11,7 @@
 
 #### Scenario: Tested platforms are stated without over-claiming
 - **WHEN** the Development section is read
-- **THEN** it states Python 3.14 as the minimum, names only the Python versions and operating systems whose CI jobs have passed, and states that Windows is not tested
+- **THEN** it states Python 3.14 as the minimum, distinguishes the Linux environments tested automatically by CI, Apple Silicon macOS verified locally, and the optional manually triggered macOS workflow, claims no platform result that has not been observed, and states that Windows is not tested
 
 #### Scenario: Audit and updates are documented
 - **WHEN** the Development section is read
@@ -26,7 +26,7 @@ A test that depends on an external tool (`uv` for packaging tests, `bash` and `z
 - **THEN** every zsh case of the shell-function tests is collected and reported as skipped with a reason naming `zsh`
 
 ### Requirement: Required tools fail in CI mode
-CI mode SHALL be on when the `CI` environment variable is set to a value other than empty, `false` or `0` (compared case-insensitively). In CI mode a missing required tool SHALL fail the test with a message naming the tool. `uv` and `bash` are required on every platform; `zsh` is required on macOS and optional elsewhere. A missing optional tool, or any missing tool outside CI mode, SHALL be reported as a skip naming the tool.
+CI mode SHALL be on when the `CI` environment variable is set to a value other than empty, `false` or `0` (compared case-insensitively). In CI mode a missing required tool SHALL fail the test with a message naming the tool. `uv` and `bash` are required on every platform; `zsh` is required on macOS and optional on other platforms. A missing optional tool, or any missing tool outside CI mode, SHALL be reported as a skip naming the tool.
 
 #### Scenario: uv missing in CI
 - **GIVEN** `uv` is not on `PATH` and `CI=true`
@@ -34,7 +34,7 @@ CI mode SHALL be on when the `CI` environment variable is set to a value other t
 - **THEN** they fail with a message naming `uv`
 
 #### Scenario: zsh missing on Linux CI
-- **GIVEN** a Linux host without `zsh` and `CI=true`
+- **GIVEN** a Linux host without `zsh`, `CI=true` and zsh coverage not requested
 - **WHEN** the default test suite runs
 - **THEN** the zsh cases are reported as skipped with a reason naming `zsh`, and the bash cases run
 
@@ -49,6 +49,24 @@ CI mode SHALL be on when the `CI` environment variable is set to a value other t
 - **THEN** the bash cases fail with a message naming `bash`
 
 #### Scenario: CI explicitly disabled
-- **GIVEN** `CI=false` or `CI=0`
+- **GIVEN** `CI=false` or `CI=0`, and zsh coverage not requested
 - **WHEN** a required tool is missing
 - **THEN** the affected tests are skipped, not failed
+
+### Requirement: Explicitly requested zsh coverage
+When the `DEV_UTILS_REQUIRE_ZSH` environment variable is set to a value other than empty, `false` or `0` (case-insensitive), the zsh shell-function tests SHALL fail if `zsh` cannot be found, regardless of platform or CI mode.
+
+#### Scenario: Requested on Linux without zsh
+- **GIVEN** a Linux host without `zsh` and `DEV_UTILS_REQUIRE_ZSH=true`
+- **WHEN** the default test suite runs
+- **THEN** the zsh cases fail with a message naming `zsh`
+
+#### Scenario: Requested and available
+- **GIVEN** `zsh` is installed and `DEV_UTILS_REQUIRE_ZSH=true`
+- **WHEN** the default test suite runs
+- **THEN** the zsh cases run against the real zsh interpreter
+
+#### Scenario: Request disabled
+- **GIVEN** `DEV_UTILS_REQUIRE_ZSH=false` or `0` on a Linux host without `zsh`
+- **WHEN** the default test suite runs
+- **THEN** the zsh cases follow the normal policy (skipped outside CI mode or on Linux in CI mode)

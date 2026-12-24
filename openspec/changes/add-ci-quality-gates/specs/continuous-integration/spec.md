@@ -83,20 +83,47 @@ CI SHALL run the repository-wide Ruff lint check, the Ruff format check and mypy
 - **THEN** the lint, format and type checks are not attempted, and the run fails
 
 ### Requirement: Tested interpreter and platform matrix
-CI SHALL run the complete default test suite on Linux x86_64 with every supported CPython minor version (3.14 and 3.15), and on macOS arm64 with the baseline version 3.14. Each combination SHALL report independently, and one combination's failure SHALL NOT cancel the others. Identical patch versions across platforms are not required. CI SHALL NOT test pre-release, free-threaded or PyPy interpreters, or Windows.
+The required CI workflow SHALL run the complete default test suite on Linux x86_64 with every supported CPython minor version (3.14 and 3.15). Each combination SHALL report independently, and one combination's failure SHALL NOT cancel the others. Identical patch versions are not required. Required CI SHALL NOT depend on macOS runner availability, and SHALL NOT test pre-release, free-threaded or PyPy interpreters, or Windows.
 
 #### Scenario: Failure on one Python version
 - **GIVEN** a change that fails only on Python 3.15
 - **WHEN** CI runs
-- **THEN** the 3.15 combination fails, the other combinations run to completion and report their own results, and the run fails
+- **THEN** the 3.15 combination fails, the 3.14 combination runs to completion and reports its own result, and the run fails
 
 #### Scenario: Interpreter in use matches the matrix
 - **WHEN** a matrix combination runs the test suite
 - **THEN** the job log shows that the interpreter used by `uv sync`, `uv run` and pytest has the combination's Python minor version, and the job fails if uv would select or download any other interpreter
 
-#### Scenario: Runner architecture matches the matrix
-- **WHEN** a matrix combination runs
-- **THEN** the job log shows the intended architecture (x86_64 on Linux, arm64 on macOS)
+#### Scenario: Runner architecture matches the job
+- **WHEN** a test job runs
+- **THEN** the job log shows the intended architecture (x86_64 for the required Linux jobs, arm64 for the optional macOS job), and a mismatch fails the job
+
+#### Scenario: macOS runner shortage
+- **WHEN** no macOS runner is available
+- **THEN** required CI for pull requests and `main` is unaffected, because it schedules no macOS job
+
+### Requirement: Native zsh coverage in required CI
+One designated required Linux test job SHALL install zsh from the runner's package repositories if it is missing, and SHALL require both bash and zsh so that the README shell function is executed by real bash and zsh interpreters on every pull request. No other packages SHALL be installed for this purpose.
+
+#### Scenario: Designated job
+- **WHEN** the designated Linux test job runs
+- **THEN** the bash and zsh shell-function tests run and pass, and none of them is skipped
+
+#### Scenario: zsh unavailable in the designated job
+- **GIVEN** zsh cannot be found in the designated job
+- **WHEN** the default test suite runs
+- **THEN** the zsh tests fail rather than skip
+
+### Requirement: Optional macOS verification
+A separate workflow SHALL run the default test suite on macOS arm64 with the baseline Python only when a maintainer dispatches it manually. It SHALL apply the same pinned and checksum-verified uv, locked offline installation, interpreter and architecture checks, shell requirements (bash and zsh required) and working-tree integrity check as required CI. It SHALL NOT run automatically and SHALL NOT be part of the aggregate CI result. Its failures SHALL be reported in its own run.
+
+#### Scenario: Pull request or push
+- **WHEN** a pull request is opened or updated, or a commit is pushed
+- **THEN** no macOS job is scheduled
+
+#### Scenario: Manual dispatch
+- **WHEN** a maintainer dispatches the macOS workflow
+- **THEN** it runs the default test suite on macOS arm64 with Python 3.14 and reports success or failure in that workflow run only
 
 ### Requirement: Default tests run offline in CI
 After locked installation, CI SHALL run the default test suite with uv in offline mode. CI SHALL rely on the suite's own test isolation for application-level network access and SHALL NOT supply credentials, secrets or a developer's shell configuration to the tests.
@@ -134,7 +161,7 @@ CI SHALL run the packaging tests and build the wheel and source distribution on 
 - **THEN** no distribution is uploaded to any package index or other external service
 
 ### Requirement: Aggregate CI result
-The CI workflow SHALL provide a single aggregate check that succeeds only when every required job (quality, each test matrix combination and packaging) has succeeded. A required job that failed, was cancelled or was skipped SHALL make the aggregate check fail.
+The CI workflow SHALL provide a single aggregate check that succeeds only when every required job (quality, each Linux test matrix combination and packaging) has succeeded. A required job that failed, was cancelled or was skipped SHALL make the aggregate check fail.
 
 #### Scenario: All required jobs pass
 - **WHEN** every required job succeeds
