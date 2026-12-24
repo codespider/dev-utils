@@ -41,6 +41,10 @@ MSG_JWKS_KEY_SET = "The JWKS response does not contain a usable key set"
 MSG_JWKS_NO_KEY = (
     "The JWKS does not provide a signing key matching the token's key ID (kid)"
 )
+MSG_CONFLICTING_FLAGS = (
+    "--verify and --no-verify cannot be used together. Use --verify --jwks URL "
+    "to verify, or --no-verify (the default) to inspect."
+)
 MSG_UNEXPECTED = (
     "Unexpected internal error ({}). Set " + DEBUG_ENV + "=1 to show a "
     "traceback, which may include sensitive data."
@@ -224,6 +228,48 @@ def _read_token_from_inputs(token: str | None, token_file: TextIO | None) -> str
     raise click.UsageError("TOKEN argument, --file, or stdin input is required")
 
 
+def _non_blank(ctx: click.Context, param: click.Parameter, value: Any) -> Any:
+    """Click callback: reject empty or whitespace-only values.
+
+    The message names the option (Click adds it) but never echoes the value.
+    Values are otherwise passed through unchanged.
+    """
+    values = value if isinstance(value, tuple) else (value,)
+    if any(item is not None and not item.strip() for item in values):
+        raise click.BadParameter("must not be empty")
+    return value
+
+
+def _check_options(
+    verify: bool,
+    no_verify: bool,
+    jwks: str | None,
+    aud: str | None,
+    iss: tuple[str, ...],
+) -> None:
+    """Reject contradictory or ineffective options before reading any input."""
+    if verify and no_verify:
+        raise click.UsageError(MSG_CONFLICTING_FLAGS)
+    if not verify:
+        given = [
+            name
+            for name, present in (
+                ("--jwks", jwks is not None),
+                ("--aud", aud is not None),
+                ("--iss", bool(iss)),
+            )
+            if present
+        ]
+        if given:
+            one = len(given) == 1
+            raise click.UsageError(
+                f"{', '.join(given)} {'requires' if one else 'require'} --verify. "
+                f"Add --verify --jwks URL, or remove {'it' if one else 'them'}."
+            )
+    elif jwks is None:
+        raise click.UsageError("--jwks is required when using --verify")
+
+
 @click.command(context_settings={"help_option_names": ["-h", "--help"]})
 @click.argument("token", required=False)
 @click.option(
@@ -233,16 +279,32 @@ def _read_token_from_inputs(token: str | None, token_file: TextIO | None) -> str
     help="Read token from file instead of argument or stdin",
 )
 @click.option(
-    "--verify/--no-verify",
+    "--verify",
+    is_flag=True,
     default=False,
-    help="Verify the token using JWKS (off by default).",
+    help="Verify the signature and claims using --jwks (off by default).",
 )
-@click.option("--jwks", help="JWKS URL to use when --verify is enabled")
-@click.option("--aud", help="Expected audience (aud)")
+@click.option(
+    "--no-verify",
+    is_flag=True,
+    default=False,
+    help="Inspect without verifying (the default). Cannot be combined with --verify.",
+)
+@click.option(
+    "--jwks",
+    callback=_non_blank,
+    help="HTTPS URL of the JWKS to verify against; requires --verify.",
+)
+@click.option(
+    "--aud",
+    callback=_non_blank,
+    help="Expected audience (aud); requires --verify.",
+)
 @click.option(
     "--iss",
     multiple=True,
-    help="Expected issuer(s). Repeat flag to provide multiple values.",
+    callback=_non_blank,
+    help="Expected issuer (iss); requires --verify. Repeat to accept several.",
 )
 @click.option(
     "--raw/--pretty-time",
@@ -253,6 +315,7 @@ def cli(
     token: str | None,
     token_file: TextIO | None,
     verify: bool,
+    no_verify: bool,
     jwks: str | None,
     aud: str | None,
     iss: tuple[str, ...],
@@ -266,6 +329,7 @@ def cli(
     """
     debug = os.environ.get(DEBUG_ENV) == "1"
     try:
+        _check_options(verify, no_verify, jwks, aud, iss)
         _decode(token, token_file, verify, jwks, aud, iss, raw)
     except JwtDecodeError as exc:
         if debug:
@@ -293,8 +357,7 @@ def _decode(
     tok = _read_token_from_inputs(token, token_file)
     try:
         if verify:
-            if not jwks:
-                raise click.UsageError("--jwks is required when using --verify")
+            assert jwks is not None  # guaranteed by _check_options
             header, payload = verify_with_jwks(tok, jwks, aud, list(iss) or None)
         else:
             header, payload = decode_no_verify(tok)

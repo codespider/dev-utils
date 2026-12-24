@@ -18,6 +18,7 @@ import http.client
 import io
 import json
 import os
+import re
 import socket
 import ssl
 import time
@@ -26,7 +27,7 @@ import urllib.request
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import jwt
 import pytest
@@ -40,6 +41,7 @@ JWKS_URL = "https://jwks.example.invalid/keys"
 ISSUER = "https://issuer.example.invalid"
 TIME_CLAIMS = ("iat", "exp", "nbf", "auth_time")
 WARNING_LINE = "WARNING: Signature not verified. Do not trust these claims.\n"
+SENTINEL = "s3ntinel-7f3a9c"
 
 
 # ---- helpers ---------------------------------------------------------------
@@ -55,7 +57,7 @@ class Result:
 
 def run(
     *args: str,
-    input: str | bytes | None = None,
+    input: str | bytes | IO[bytes] | None = None,
     env: Mapping[str, str] | None = None,
     color: bool = False,
 ) -> Result:
@@ -383,13 +385,19 @@ def test_help_lists_every_option(flag: str) -> None:
     assert result.exit_code == 0
     for option in (
         "--file",
-        "--verify / --no-verify",
+        "--verify ",
+        "--no-verify ",
         "--jwks",
         "--aud",
         "--iss",
         "--raw / --pretty-time",
     ):
         assert option in result.stdout
+    # Two independent flags, so that giving both can be detected (D3).
+    assert "--verify / --no-verify" not in result.stdout
+    help_text = " ".join(result.stdout.split())
+    for option in ("--jwks", "--aud", "--iss"):
+        assert re.search(rf"{option} TEXT [^;]*; requires --verify\.", help_text)
 
 
 # ---- input handling ----------------------------------------------------------
@@ -587,16 +595,186 @@ def test_inspection_accepts_expired_signed_token(
     assert https.connections == []
 
 
-def test_inspection_ignores_verification_options(https: FakeNetwork) -> None:
-    token = unsigned({"aud": "a", "iss": "x"})
-    result = run("--jwks", JWKS_URL, "--aud", "b", "--iss", "y", token)
-    assert result.exit_code == 0, result
-    assert https.connections == []
-
-
 def test_explicit_no_verify(https: FakeNetwork) -> None:
-    assert run("--no-verify", unsigned({"sub": "x"})).exit_code == 0
+    result = run("--no-verify", unsigned({"sub": "x"}))
+    assert result.exit_code == 0, result
+    assert result.stderr == WARNING_LINE
     assert https.connections == []
+
+
+# ---- verification option validation ------------------------------------------
+
+
+class RecordingStdin(io.BytesIO):
+    """Piped standard input that reports whether the command consumed any of it.
+
+    ``CliRunner`` probes the stream with ``read(0)``, so the position, not the
+    number of calls, shows whether the token input was read.
+    """
+
+    _consumed_at_close = False
+
+    def close(self) -> None:
+        if not self.closed:
+            self._consumed_at_close = self.tell() > 0
+        super().close()
+
+    @property
+    def consumed(self) -> bool:
+        return self._consumed_at_close if self.closed else self.tell() > 0
+
+
+def test_recording_stdin_detects_consumed_input() -> None:
+    stdin = RecordingStdin(unsigned({"sub": "x"}).encode())
+    assert run(input=stdin).exit_code == 0
+    assert stdin.consumed
+
+
+def assert_usage_error(result: Result, *secrets: str) -> None:
+    """Exit 2, nothing on stdout, a Click usage error, no leaked values."""
+    assert result.exit_code == 2, result
+    assert result.stdout == ""
+    assert "Traceback" not in result.stderr
+    assert "WARNING" not in result.stderr
+    for secret in secrets:
+        assert secret not in result.stderr
+
+
+CONFLICT = (
+    "Error: --verify and --no-verify cannot be used together. Use --verify "
+    "--jwks URL to verify, or --no-verify (the default) to inspect.\n"
+)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--verify", "--no-verify"],
+        ["--no-verify", "--verify"],
+        ["--no-verify", "--verify", "--jwks", JWKS_URL],
+        ["--verify", "--jwks", JWKS_URL, "--no-verify"],
+        ["--verify", "--no-verify", "--aud", SENTINEL],
+        ["--no-verify", "--jwks", JWKS_URL, "--iss", SENTINEL, "--verify"],
+    ],
+    ids=[
+        "verify-first",
+        "no-verify-first",
+        "no-verify-first-with-jwks",
+        "verify-first-with-jwks",
+        "with-aud",
+        "with-jwks-and-iss",
+    ],
+)
+def test_conflicting_verification_flags_are_rejected(
+    https: FakeNetwork, args: list[str]
+) -> None:
+    stdin = RecordingStdin(unsigned({"sub": "x"}).encode())
+    result = run(*args, input=stdin)
+    assert_usage_error(result, SENTINEL)
+    assert result.stderr.endswith(CONFLICT)
+    assert not stdin.consumed
+    assert https.connections == []
+
+
+def test_conflicting_flags_with_positional_token(https: FakeNetwork) -> None:
+    token = unsigned({"sub": SENTINEL})
+    result = run("--verify", "--no-verify", token)
+    assert_usage_error(result, SENTINEL, token)
+    assert result.stderr.endswith(CONFLICT)
+
+
+@pytest.mark.parametrize(
+    ("args", "named"),
+    [
+        (
+            ["--aud", SENTINEL],
+            "--aud requires --verify. Add --verify --jwks URL, or remove it.",
+        ),
+        (
+            ["--iss", SENTINEL],
+            "--iss requires --verify. Add --verify --jwks URL, or remove it.",
+        ),
+        (
+            ["--jwks", f"{JWKS_URL}?t={SENTINEL}"],
+            "--jwks requires --verify. Add --verify --jwks URL, or remove it.",
+        ),
+        (
+            ["--iss", SENTINEL, "--aud", SENTINEL, "--jwks", JWKS_URL],
+            "--jwks, --aud, --iss require --verify. Add --verify --jwks URL, "
+            "or remove them.",
+        ),
+        (
+            ["--no-verify", "--aud", SENTINEL],
+            "--aud requires --verify. Add --verify --jwks URL, or remove it.",
+        ),
+        (
+            ["--no-verify", "--jwks", JWKS_URL],
+            "--jwks requires --verify. Add --verify --jwks URL, or remove it.",
+        ),
+    ],
+    ids=["aud", "iss", "jwks", "all", "no-verify-aud", "no-verify-jwks"],
+)
+def test_verification_options_require_verify(
+    https: FakeNetwork, args: list[str], named: str
+) -> None:
+    stdin = RecordingStdin(unsigned({"sub": "x"}).encode())
+    result = run(*args, input=stdin)
+    assert_usage_error(result, SENTINEL)
+    assert result.stderr.endswith(f"Error: {named}\n")
+    assert not stdin.consumed
+    assert https.connections == []
+
+
+def test_verification_options_rejected_with_positional_token(
+    https: FakeNetwork,
+) -> None:
+    result = run("--aud", "example", unsigned({"aud": "example"}))
+    assert_usage_error(result)
+    assert "--aud" in result.stderr and "--verify" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("args", "option"),
+    [
+        (["--verify", "--jwks", JWKS_URL, "--aud", ""], "--aud"),
+        (["--verify", "--jwks", JWKS_URL, "--aud", "   "], "--aud"),
+        (["--verify", "--jwks", ""], "--jwks"),
+        (["--verify", "--jwks", " \t"], "--jwks"),
+        (["--verify", "--jwks", JWKS_URL, "--iss", ""], "--iss"),
+        (["--verify", "--jwks", JWKS_URL, "--iss", ISSUER, "--iss", " "], "--iss"),
+    ],
+    ids=[
+        "aud-empty",
+        "aud-spaces",
+        "jwks-empty",
+        "jwks-whitespace",
+        "iss-empty",
+        "one-iss-blank",
+    ],
+)
+def test_blank_option_values_are_usage_errors(
+    https: FakeNetwork, args: list[str], option: str
+) -> None:
+    stdin = RecordingStdin(unsigned({"sub": "x"}).encode())
+    result = run(*args, input=stdin)
+    assert_usage_error(result)
+    assert result.stderr.endswith(
+        f"Error: Invalid value for '{option}': must not be empty\n"
+    )
+    assert not stdin.consumed
+    assert https.connections == []
+
+
+def test_issuer_prefix_does_not_match(keys: KeyPair, jwks: dict[str, Any]) -> None:
+    token = keys.sign(valid_claims())
+    result = run(
+        "--verify", "--jwks", JWKS_URL, "--aud", "a", "--iss", ISSUER[:-8], token
+    )
+    assert (
+        result.stderr
+        == "Error: Invalid issuer: the token's issuer does not match --iss\n"
+    )
+    assert result.exit_code == 1
 
 
 def _expected_rendering(token: str, *, raw: bool = False) -> str:
@@ -803,8 +981,6 @@ def test_non_json_jwks_response(https: FakeNetwork, keys: KeyPair) -> None:
 
 
 # ---- sanitised error messages ----------------------------------------------
-
-SENTINEL = "s3ntinel-7f3a9c"
 
 MALFORMED = (
     "Error: Malformed token: expected three base64url-encoded segments "

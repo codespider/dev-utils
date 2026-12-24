@@ -80,7 +80,7 @@ Design references are to `design.md` sections (§) and decisions (D-n). Requirem
 
 ## 4. Verification option validation (D3)
 
-- [ ] 4.1 Tests first:
+- [x] 4.1 Tests first:
   - `--verify --no-verify` and `--no-verify --verify`, with and without `--jwks`/`--aud`/`--iss`: exit 2, empty stdout, stderr naming both flags, input not read, no network;
   - default inspection and explicit `--no-verify` still inspect;
   - `--help` lists `--verify` and `--no-verify` (update `test_help_lists_every_option`);
@@ -92,7 +92,7 @@ Design references are to `design.md` sections (§) and decisions (D-n). Requirem
   - several `--iss` still work, and an issuer prefix does not match.
 
   Replace `test_inspection_ignores_verification_options` with these tests.
-- [ ] 4.2 Replace the combined `--verify/--no-verify` option with two independent `is_flag` options. Implement the shared non-blank callback and checks 0–2 of design §5 at the start of the command body, before `_read_token_from_inputs`. No `sys.argv` access. Verify the 4.1 tests and that the help text for `--jwks/--aud/--iss` says "requires --verify".
+- [x] 4.2 Replace the combined `--verify/--no-verify` option with two independent `is_flag` options. Implement the shared non-blank callback and checks 0–2 of design §5 at the start of the command body, before `_read_token_from_inputs`. No `sys.argv` access. Verify the 4.1 tests and that the help text for `--jwks/--aud/--iss` says "requires --verify".
 
 **Acceptance:** contradictory flags and ineffective options are usage errors (exit 2) raised before input, decoding or network access; default and explicit inspection are unchanged. Commit: `feat(jwt)!: reject conflicting and verification-only options without --verify`.
 
