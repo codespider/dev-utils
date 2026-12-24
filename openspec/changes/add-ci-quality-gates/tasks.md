@@ -26,7 +26,7 @@ Conventions:
 
 ## 4. Platform-specific tool requirements in tests
 
-- [ ] 4.1 Add `ci_mode()` and `require_tool(name, *, required_in_ci)` to `tests/helpers.py`, with tests in `tests/test_fixtures.py`. The tests cover: tool found; missing locally (skip); missing in CI mode when required (fail); missing in CI mode when optional (skip); and `CI` values `""`, `false`, `FALSE`, `0`, `true` and `1`. Verify: the new tests pass.
+- [x] 4.1 Add `ci_mode()` and `require_tool(name, *, required_in_ci)` to `tests/helpers.py`, with tests in `tests/test_fixtures.py`. The tests cover: tool found; missing locally (skip); missing in CI mode when required (fail); missing in CI mode when optional (skip); and `CI` values `""`, `false`, `FALSE`, `0`, `true` and `1`. Verify: the new tests pass.
 - [ ] 4.2 Parametrise the `rcd` tests in `tests/test_repo_docs.py` over `["bash", "zsh"]`, resolving through `require_tool` (bash always required in CI; zsh required in CI only on macOS). Switch the packaging `uv` fixture to `require_tool("uv", required_in_ci=True)`. Verify: `uv run pytest tests/test_repo_docs.py -rs` passes both shells locally. Run the packaging suite with `CI=true UV_LOCKED=1 UV_PYTHON_PREFERENCE=only-system UV_PYTHON_DOWNLOADS=never UV_PYTHON=<3.14 path>` and confirm it passes with no skips, which shows `UV_LOCKED` does not disturb the fixtures. Commit as `test: enforce platform-specific shell and tool requirements`.
 
 ## 5. CI workflow

@@ -23,6 +23,7 @@ import jwt
 import pytest
 from conftest import CHECKOUT, git
 from cryptography.hazmat.primitives.asymmetric import rsa
+from helpers import require_tool
 from jwt.algorithms import RSAAlgorithm
 
 pytestmark = pytest.mark.packaging
@@ -30,10 +31,8 @@ pytestmark = pytest.mark.packaging
 
 @pytest.fixture(scope="module")
 def uv() -> str:
-    path = shutil.which("uv")
-    if path is None:
-        pytest.skip("uv is not installed")
-    return path
+    # Required in CI: the packaging suite must never pass there by skipping.
+    return require_tool("uv", required_in_ci=True)
 
 
 def _unsigned_token() -> str:

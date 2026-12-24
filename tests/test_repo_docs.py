@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from conftest import CHECKOUT
+from helpers import require_tool
 from organizer_support import init_repo
 
 from repo_organizer import pull, status, urls
@@ -57,17 +58,27 @@ def shell_env(tmp_path, code_root):
     return env, bin_dir
 
 
-# Shell name -> absolute path, for the shells installed on this machine.
-SHELLS = {name: path for name in ("bash", "zsh") if (path := shutil.which(name))}
+# Every shell case is always collected; a missing shell is decided at run time.
+SHELLS = ("bash", "zsh")
+
+
+def shell_path(shell: str) -> str:
+    """Bash is required in CI everywhere, zsh only on macOS (it ships there).
+
+    Elsewhere, and outside CI, a missing shell is reported as a skip.
+    """
+    required = shell == "bash" or sys.platform == "darwin"
+    return require_tool(shell, required_in_ci=required)
 
 
 def run_rcd(shell: str, env: dict, start: Path, extra: dict | None = None):
+    path = shell_path(shell)
     probe = 'rcd\nrc=$?\necho "PWD=$PWD"\necho "STATUS=$rc"\n'
     script = f'{rcd_function()}\ncd "{start}"\n{probe}'
     if shell == "bash":
-        argv = [SHELLS[shell], "--noprofile", "--norc", "-c", script]
+        argv = [path, "--noprofile", "--norc", "-c", script]
     else:
-        argv = [SHELLS[shell], "-f", "-c", script]
+        argv = [path, "-f", "-c", script]
     proc = subprocess.run(
         argv, env={**env, **(extra or {})}, capture_output=True, text=True
     )
@@ -114,6 +125,33 @@ def test_rcd_without_fzf(shell, shell_env, code_root, tmp_path):
     assert "fzf is required" in err
     assert out["STATUS"] == "1"
     assert Path(out["PWD"]).resolve() == tmp_path.resolve()
+
+
+@pytest.mark.parametrize(
+    ("platform", "shell", "outcome"),
+    [
+        ("linux", "bash", pytest.fail.Exception),
+        ("linux", "zsh", pytest.skip.Exception),
+        ("darwin", "bash", pytest.fail.Exception),
+        ("darwin", "zsh", pytest.fail.Exception),
+    ],
+)
+def test_missing_shell_policy_in_ci(tmp_path, monkeypatch, platform, shell, outcome):
+    monkeypatch.setenv("PATH", str(tmp_path))  # no shells on PATH
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.setattr(sys, "platform", platform)
+    with pytest.raises(outcome, match=shell):
+        shell_path(shell)
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
+@pytest.mark.parametrize("shell", SHELLS)
+def test_missing_shell_skips_outside_ci(tmp_path, monkeypatch, platform, shell):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr(sys, "platform", platform)
+    with pytest.raises(pytest.skip.Exception, match=f"{shell} is not installed"):
+        shell_path(shell)
 
 
 def organizer_section() -> str:
