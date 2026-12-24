@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 from conftest import CHECKOUT, guard
-from helpers import ci_mode, require_tool
+from helpers import ci_mode, env_flag, require_tool
 
 
 def test_repositories_live_under_temp_root(repo, tmp_path):
@@ -95,3 +95,25 @@ def test_require_tool_missing_optional_in_ci_skips(empty_path, monkeypatch):
     monkeypatch.setenv("CI", "true")
     with pytest.raises(pytest.skip.Exception, match="absent is not installed"):
         require_tool("absent", required_in_ci=False)
+
+
+@pytest.mark.parametrize("ci", [None, "false", "true"])
+def test_require_tool_missing_explicitly_requested_fails(empty_path, monkeypatch, ci):
+    if ci is None:
+        monkeypatch.delenv("CI", raising=False)
+    else:
+        monkeypatch.setenv("CI", ci)
+    with pytest.raises(pytest.fail.Exception, match="absent was explicitly requested"):
+        require_tool("absent", required_in_ci=False, required=True)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(None, False), ("", False), ("0", False), ("False", False), ("true", True)],
+)
+def test_env_flag(monkeypatch, value, expected):
+    if value is None:
+        monkeypatch.delenv("DEV_UTILS_TEST_FLAG", raising=False)
+    else:
+        monkeypatch.setenv("DEV_UTILS_TEST_FLAG", value)
+    assert env_flag("DEV_UTILS_TEST_FLAG") is expected
