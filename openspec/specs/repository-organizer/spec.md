@@ -7,7 +7,7 @@ Lets a developer keep local Git checkouts organised under one root directory: di
 ## Requirements
 
 ### Requirement: Command identity and subcommands
-The system SHALL provide a console command named `repo` with subcommands `ls`, `status`, `clone` and `pull`. Invoking `repo` without a subcommand SHALL behave exactly like `repo ls` with the same global options. `repo --help` SHALL list every subcommand and global option.
+The system SHALL provide a console command named `repo` with subcommands `ls`, `status`, `clone`, `pull` and the group `settings` (subcommands `audit`, `plan`, `apply`). Invoking `repo` without a subcommand SHALL behave exactly like `repo ls`. `repo --help` SHALL list every subcommand and global option. The `settings` subcommands SHALL NOT resolve the repository root, discover local repositories or run Git.
 
 #### Scenario: Bare invocation lists repositories
 - **GIVEN** a root containing two repositories
@@ -16,14 +16,19 @@ The system SHALL provide a console command named `repo` with subcommands `ls`, `
 
 #### Scenario: Help output
 - **WHEN** the user runs `repo --help`
-- **THEN** it exits 0 and describes `ls`, `status`, `clone`, `pull`, `--root` and `--layout`
+- **THEN** it exits 0 and describes `ls`, `status`, `clone`, `pull`, `settings`, `--root` and `--layout`
 
 #### Scenario: Unknown subcommand
 - **WHEN** the user runs `repo frobnicate`
 - **THEN** it exits 2 with a usage error on stderr and nothing on stdout
 
+#### Scenario: Settings ignore the local root
+- **GIVEN** `REPO_HOME` names a directory that does not exist and the current directory is not a Git repository
+- **WHEN** the user runs `repo settings plan --help`, or a settings command with a stubbed GitHub client
+- **THEN** no root error is raised and no Git process is started
+
 ### Requirement: Exit status conventions
-Every `repo` subcommand SHALL exit 0 on success (including policy-based skips), 1 when a Git operation, repository inspection or clone fails, 2 when the invocation or configuration is invalid before any repository is touched, and 130 when interrupted. Diagnostics SHALL go to stderr and never contain a Python traceback for expected failures.
+Every `repo` subcommand SHALL exit 0 on success (including policy-based skips), 1 when a Git operation, repository inspection, clone or GitHub operation fails, 2 when the invocation or configuration is invalid before any repository is touched, and 130 when interrupted. `repo settings audit` SHALL additionally exit 3 when it finds drift or cannot verify compliance and no operation failed. Diagnostics SHALL go to stderr and never contain a Python traceback for expected failures.
 
 #### Scenario: Invalid layout value
 - **WHEN** the user runs `repo --layout nested ls`
@@ -33,6 +38,10 @@ Every `repo` subcommand SHALL exit 0 on success (including policy-based skips), 
 - **GIVEN** no `git` executable on `PATH`
 - **WHEN** the user runs `repo status`
 - **THEN** it exits 1 with a message that Git could not be found and no traceback
+
+#### Scenario: Existing commands never exit 3
+- **WHEN** any of `ls`, `status`, `clone` or `pull` runs
+- **THEN** its exit status is one of 0, 1, 2 or 130
 
 ### Requirement: Git availability for Git-backed subcommands
 `repo status`, `repo clone` and `repo pull` SHALL require Git 2.36 or newer and fail with exit status 1 before inspecting any repository otherwise. `repo ls` SHALL NOT require Git.
@@ -509,12 +518,16 @@ A fast-forward SHALL NOT overwrite or remove a locally ignored file. If an incom
 - **THEN** it is `FAILED`, the local `local.env` content is unchanged, and HEAD is unchanged
 
 ### Requirement: Repository hooks are preserved
-`repo pull` SHALL NOT disable or override repository Git hooks; hooks that Git runs for a fast-forward merge SHALL run as with plain Git. The README SHALL state that bulk updates can run repository hooks and should only be used on trusted repositories.
+`repo pull` SHALL NOT disable or override repository Git hooks; hooks that Git runs for a fast-forward merge SHALL run as with plain Git. The repository organizer guide (`docs/repo.md`) SHALL state that bulk updates can run repository hooks and should only be used on trusted repositories.
 
 #### Scenario: Post-merge hook runs
 - **GIVEN** an eligible repository with an executable `post-merge` hook that writes a marker file outside the repository
 - **WHEN** the user runs `repo pull` and the repository is fast-forwarded
 - **THEN** the marker file exists
+
+#### Scenario: Hook warning is documented
+- **WHEN** `docs/repo.md` is read
+- **THEN** it states that `repo pull` can run repository hooks and should be used only on trusted repositories
 
 ### Requirement: Pull never performs destructive or unrelated operations
 `repo pull` SHALL NOT rebase, create merge commits, resolve conflicts, switch or create branches, stash, reset, delete branches, clean untracked files, initialise or update submodules, push, change remote HEAD symrefs, or write Git configuration including credential settings.
@@ -572,9 +585,16 @@ On interruption (SIGINT), `repo pull` SHALL start no further Git command once th
 - **THEN** the first is reported, the second is `INTERRUPTED` with HEAD unchanged, the third is not touched, the summary mentions 1 not processed, and the exit status is 130
 
 ### Requirement: Documented shell navigation
-The README SHALL document an opt-in `rcd` shell function for Bash and Zsh that selects a path from `repo ls` with fzf and changes the caller's directory, quoting the path, leaving the directory unchanged on cancellation or empty input, and printing a clear message when fzf is missing. No file outside the installation SHALL be modified to install it.
+The repository organizer guide (`docs/repo.md`) SHALL document an opt-in `rcd` shell function for Bash and Zsh, between the markers `<!-- rcd:begin -->` and `<!-- rcd:end -->`. The function SHALL select a path from `repo ls` with fzf and change the caller's directory, quoting the path, leaving the directory unchanged on cancellation or empty input, and printing a clear message when fzf is missing. No file outside the installation SHALL be modified to install it.
 
 #### Scenario: Documented function behaviour
 - **GIVEN** the documented function sourced in Bash and in Zsh with a stub `fzf` on `PATH`
 - **WHEN** the stub selects a repository path containing a space, then exits 130 (cancel), then `fzf` is removed from `PATH`
 - **THEN** the shell changes into the selected path, then stays in that directory, then prints that fzf is required and returns non-zero
+
+### Requirement: Single documented copy of the shell function
+The `rcd` function SHALL appear in exactly one documentation file, so that the tested text is the text users copy.
+
+#### Scenario: Single copy of the function
+- **WHEN** `README.md` and `docs/*.md` are searched for `<!-- rcd:begin -->`
+- **THEN** exactly one file, `docs/repo.md`, contains it, and the README links to that section instead of repeating the function

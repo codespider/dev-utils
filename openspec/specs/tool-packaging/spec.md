@@ -68,11 +68,16 @@ The distribution's runtime dependencies SHALL be exactly `click` and `pyjwt` wit
 - **THEN** it exits 0
 
 ### Requirement: Wheel contents
-The built wheel SHALL contain the `jwt_util` module and the `git_branch_cleanup`, `git_common` and `repo_organizer` packages, plus the project licence, and SHALL NOT contain tests, a `cli` tasks package, or legacy packaging files from the `scripts` repository.
+The built wheel SHALL contain the `jwt_util` module and the `git_branch_cleanup`, `git_common`, `repo_organizer` and `repo_organizer.settings` packages, plus the project licence, and SHALL NOT contain tests, a `cli` tasks package, or legacy packaging files from the `scripts` repository.
 
 #### Scenario: Required modules are present
 - **WHEN** the built wheel's file list is inspected
-- **THEN** it contains `jwt_util.py` and files under `git_branch_cleanup/`, `git_common/` and `repo_organizer/`, and a licence file in its metadata directory
+- **THEN** it contains `jwt_util.py` and files under `git_branch_cleanup/`, `git_common/`, `repo_organizer/` and `repo_organizer/settings/`, and a licence file in its metadata directory
+
+#### Scenario: Settings subpackage works from an installed wheel
+- **GIVEN** the wheel is installed in an isolated environment outside the checkout
+- **WHEN** `repo settings --help` runs
+- **THEN** it exits 0 and lists `audit`, `plan` and `apply`
 
 #### Scenario: Unwanted files are absent
 - **WHEN** the built wheel's file list is inspected
@@ -118,11 +123,19 @@ The distribution metadata SHALL include the summary "Command-line utilities for 
 - **THEN** the distribution is not selected because of its `Requires-Python` constraint
 
 ### Requirement: Source distribution contents
-The source distribution SHALL contain `pyproject.toml`, `uv.lock`, `README.md`, `LICENSE`, every packaged module, and the complete test suite including shared fixtures and helpers. It SHALL NOT contain Git metadata, virtual environments, caches, bytecode, temporary or editor files, IDE metadata, `.envrc`, OpenSpec planning files or the removed `cli` package.
+The source distribution SHALL contain `pyproject.toml`, `uv.lock`, `README.md`, `LICENSE`, every `docs/*.md` file, `SECURITY.md` when the repository has one, every packaged module, and the complete test suite including shared fixtures and helpers. It SHALL NOT contain Git metadata, virtual environments, caches, bytecode, temporary or editor files, IDE metadata, `.envrc`, OpenSpec planning files or the removed `cli` package. Documentation files SHALL NOT be added to the wheel.
 
 #### Scenario: Complete test suite in the sdist
 - **WHEN** the source distribution is listed
 - **THEN** it contains every tracked `tests/*.py` file, including `tests/conftest.py`, `tests/helpers.py` and `tests/organizer_support.py`, and it contains `uv.lock`
+
+#### Scenario: Documentation read by the tests is in the sdist
+- **WHEN** the source distribution is listed
+- **THEN** it contains every tracked `docs/*.md` file (and `SECURITY.md` when present), so that the documentation tests pass from the extracted sdist
+
+#### Scenario: Documentation is not in the wheel
+- **WHEN** the wheel is listed
+- **THEN** it contains no `docs/` entry and no `SECURITY.md`, and its file list is otherwise unchanged
 
 #### Scenario: Unwanted files are absent from the sdist
 - **WHEN** a source distribution built from a checkout containing `__pycache__` directories, `.pyc` files, `.pytest_cache`, `.mypy_cache` and `.ruff_cache` is listed

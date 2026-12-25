@@ -621,3 +621,60 @@ def test_wheel_rebuilt_from_sdist_matches(wheel: Path, rebuilt_wheel: Path) -> N
 
     assert contents(rebuilt_wheel) == contents(wheel)
     assert _metadata(rebuilt_wheel) == _metadata(wheel)
+
+
+def test_wheel_contains_settings_package(wheel: Path) -> None:
+    with zipfile.ZipFile(wheel) as zf:
+        names = set(zf.namelist())
+    for module in ("__init__", "cli", "config", "github", "service"):
+        assert f"repo_organizer/settings/{module}.py" in names, module
+
+
+def test_installed_settings_command(venv, tmp_path):
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    help_ = _run(venv, "repo", "settings", "--help", cwd=outside)
+    assert help_.returncode == 0, help_.stderr
+    for word in ("audit", "plan", "apply"):
+        assert word in help_.stdout
+
+    # End to end through the installed command with a stand-in `gh`.
+    body = json.dumps(
+        {
+            "id": 7,
+            "full_name": "o/r",
+            "archived": False,
+            "delete_branch_on_merge": False,
+            "permissions": {"admin": True},
+        }
+    )
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gh = bin_dir / "gh"
+    gh.write_text(f"#!/bin/sh\nprintf 'HTTP/2.0 200 OK\\r\\n\\r\\n%s' '{body}'\n")
+    gh.chmod(0o755)
+    plan = _run(
+        venv,
+        "repo",
+        "settings",
+        "plan",
+        "o/r",
+        cwd=outside,
+        extra_env={
+            "PATH": f"{bin_dir}{os.pathsep}{venv / 'bin'}{os.pathsep}/usr/bin:/bin"
+        },
+    )
+    assert plan.returncode == 0, plan.stderr
+    assert "delete_branch_on_merge" in plan.stdout and "false -> true" in plan.stdout
+    audit = _run(
+        venv,
+        "repo",
+        "settings",
+        "audit",
+        "o/r",
+        cwd=outside,
+        extra_env={
+            "PATH": f"{bin_dir}{os.pathsep}{venv / 'bin'}{os.pathsep}/usr/bin:/bin"
+        },
+    )
+    assert audit.returncode == 3
