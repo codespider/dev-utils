@@ -74,8 +74,7 @@ request to GitHub.
 Everything else is opt-in: merge methods, Wiki, Projects, Issues and the other
 settings are preferences, so they change only when you configure them.
 Zero-configuration `apply` sends at most `{"delete_branch_on_merge": true}`
-to each repository that needs it. Branch protection is not part of this tool
-yet.
+to each repository that needs it. An explicit `[protection]` table enables ruleset inspection and creation.
 
 ## Configuration
 
@@ -186,7 +185,7 @@ way.
    value, the last observed value (or that the setting was absent) and what the
    PATCH response itself reported.
 
-A changed repository normally takes four requests (read, re-read, write,
+Without protection, a changed repository normally takes four requests (read, re-read, write,
 verify) and a compliant one takes one; this is guidance, not a guarantee.
 Repositories are processed one after another, so there is no atomicity across
 repositories: if one fails, the others still proceed and the summary reports
@@ -195,6 +194,79 @@ converge. An authentication failure or an exhausted rate limit, during inspectio
 writing, stops all further requests: nothing is prompted or written, the
 planned changes and the rest are listed as `not-attempted`, and the exit status
 is 1.
+
+## Default branch protection
+
+With no configuration, "Already compliant" covers only automatic deletion of
+merged PR branches. To protect the default branch, pass a policy explicitly.
+The [shared CI example](../examples/protect-default-branch.toml) requires
+squash merges, resolved conversations, linear history and an up-to-date
+`CI result` from GitHub Actions. It also prevents deletion and force pushes.
+First let the check run. A check that never reports can prevent every merge.
+Review the enabled merge strategies before requiring squash.
+
+```bash
+repo settings audit --all --config examples/protect-default-branch.toml
+repo settings plan owner/repository --config examples/protect-default-branch.toml
+repo settings apply owner/repository --config examples/protect-default-branch.toml
+```
+
+A minimal policy can protect branches without requiring CI.
+
+```toml
+version = 1
+baseline = true
+
+[protection]
+mode = "auto"
+prevent_deletion = true
+prevent_force_push = true
+
+[overrides."owner/exception".protection]
+mode = "unmanaged"
+```
+
+Override fields individually. Arrays replace the global value. Omitting
+`baseline` in a file leaves ordinary settings unmanaged unless listed.
+
+| Mode | Behaviour |
+|---|---|
+| `auto` (default) | An upgrade-specific HTTP 403 reports unsupported and ordinary settings can still apply. |
+| `required` | Unavailable protection blocks all writes for that repository and exits 1. |
+| `unmanaged` | Skip ruleset requests entirely. |
+
+Public repositories on Free can use rulesets. A private Free repository may
+need an upgrade. Other permission failures remain errors. Creation needs
+repository admin access and a token with administration write permission.
+
+The tool lists rulesets including inherited ones and inspects a repository
+branch ruleset by exact `name` (default `protect-default-branch`). Set the
+name explicitly to inspect a differently named existing policy before
+creating a second layer. Inherited rulesets and legacy protections remain
+untouched. Rules apply to `~DEFAULT_BRANCH` only, with no exclusions or bypass
+actors on creation. `enforcement` defaults to active on creation and can
+also be disabled. Specify it explicitly to audit an existing policy's state.
+
+Use `require_linear_history`, `require_pull_request`, `required_approvals`
+(0 to 10), `require_conversation_resolution`, `allowed_merge_methods` and
+`require_extra_approval_for_unattributed_changes` as needed. PR parameters
+imply a PR rule. `required_checks` accepts names or inline tables with
+`context` and optional `integration_id`. Extra existing checks are allowed.
+An empty list adds nothing. `strict_status_checks` needs checks.
+
+**Create-only safeguard.** Existing differences, conflicting scopes, duplicate
+names and unreadable bypass actors block writes for that repository (exit 1).
+Review the diff and edit existing rulesets in GitHub. Even interactive apply
+cannot weaken an existing policy. No PUT or DELETE is sent. The JSON
+`protection` object reports status, proposed changes, potential weakening,
+notes and the proposed creation body. This extra field appears only when
+protection is managed.
+
+For a missing policy, apply rechecks repository identity, admin permission
+and ruleset absence, then sends one POST and verifies by ID before any
+ordinary settings PATCH. These operations are sequential and have no
+automatic rollback. If verification fails, inspect GitHub before retrying.
+The CLI does not change legacy protection or check run history.
 
 ## JSON output
 
@@ -237,6 +309,6 @@ repo settings audit --owner owner --all --json
 
 ## Limitations
 
-GitHub.com only. No branch protection or rulesets, repository creation,
+GitHub.com only. No ruleset edits or deletion, legacy branch protection management, repository creation,
 visibility, topics, collaborators or secrets. No saved plans, state or
 concurrency; no glob exclusions; no rollback.

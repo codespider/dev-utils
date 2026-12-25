@@ -20,7 +20,8 @@ HELP = """Audit, plan and apply GitHub repository settings.
 
 Works on remote repositories through an authenticated GitHub CLI (`gh auth login`);
 no local clone is needed. Without --config only the baseline is managed:
-delete_branch_on_merge = true. See docs/repo-settings.md.
+delete_branch_on_merge = true. Use [protection] in TOML to audit or create
+a default-branch ruleset. See docs/repo-settings.md.
 
 Exit status: 0 success, 1 a repository or GitHub operation failed (or apply was
 declined), 2 invalid usage or configuration, 3 audit found drift, 130 interrupted.
@@ -136,6 +137,20 @@ def _document(command: str, outcomes: list[Outcome], resolved: service.Resolved)
                 "skipped": o.skipped,
                 "unreadable": o.unreadable,
                 "errors": o.errors,
+                **(
+                    {
+                        "protection": {
+                            "name": o.protection.name,
+                            "status": o.protection.status,
+                            "changes": o.protection.changes,
+                            "notes": o.protection.notes,
+                            "weakens": o.protection.weakens,
+                            "create_body": o.protection.body or None,
+                        }
+                    }
+                    if o.protection
+                    else {}
+                ),
             }
             for o in outcomes
         ],
@@ -166,7 +181,26 @@ def _render(
             echo(
                 f"  {mark} {c.setting:<24} {str(c.old).lower()} -> {str(c.new).lower()}"
             )
-        if o.changes and not done and o.appliable != "yes":
+        if o.protection:
+            plan = o.protection
+            echo(f"  Protection {plan.name}: {plan.status}")
+            if plan.body:
+                echo(
+                    "    ~DEFAULT_BRANCH, "
+                    f"enforcement={plan.body['enforcement']}, no bypass actors"
+                )
+            for line in plan.changes:
+                echo(f"    {line}")
+            for line in plan.weakens:
+                echo(f"    ! weakens: {line}")
+            for line in plan.notes:
+                echo(f"    {line}")
+        if (
+            (o.changes or (o.protection and o.protection.status == "create"))
+            and o.status != "blocked"
+            and not done
+            and o.appliable != "yes"
+        ):
             reason = (
                 "permission is missing"
                 if o.appliable == "no"
@@ -226,6 +260,11 @@ def _run(
     )
     config = config_mod.load(config_path)
 
+    if config_path is None and not as_json:
+        click.echo(
+            "Baseline only: delete_branch_on_merge. Branch protection is "
+            "not checked without a [protection] policy in --config."
+        )
     resolved = service.resolve(selection)
     for warning in resolved.warnings:
         _err(f"warning: {warning}")
