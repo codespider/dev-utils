@@ -257,6 +257,13 @@ def test_example(gh, run_repo):
     gh.get("o/r", delete_branch_on_merge=True).expect("GET", LIST, [])
     args = ["o/r", "--config", str(path), "--json"]
     result = run_repo("settings", "plan", *args)
+    assert result.exit_code == 0
+    assert {c["setting"]: c["to"] for c in record(result)["changes"]} == {
+        "has_wiki": False,
+        "has_projects": False,
+        "allow_merge_commit": False,
+        "allow_rebase_merge": False,
+    }
     body = record(result)["protection"]["create_body"]
     assert len(body["rules"]) == 5
     rules = {rule["type"]: rule.get("parameters") for rule in body["rules"]}
@@ -265,6 +272,13 @@ def test_example(gh, run_repo):
     assert rules["required_status_checks"]["required_status_checks"] == [
         {"context": "CI result", "integration_id": 15368}
     ]
-    gh.get("o/r", delete_branch_on_merge=True).expect("GET", LIST, [SUMMARY])
+    gh.get(
+        "o/r",
+        delete_branch_on_merge=True,
+        has_wiki=False,
+        has_projects=False,
+        allow_merge_commit=False,
+        allow_rebase_merge=False,
+    ).expect("GET", LIST, [SUMMARY])
     gh.expect("GET", DETAIL, SUMMARY | body)
     assert run_repo("settings", "audit", *args).exit_code == 0
