@@ -1,0 +1,17 @@
+# Opt in only after the CI result workflow is reporting.
+version = 1
+baseline = true
+
+[protection]
+mode = "auto"
+enforcement = "active"
+prevent_deletion = true
+prevent_force_push = true
+require_linear_history = true
+require_pull_request = true
+required_approvals = 0
+require_conversation_resolution = true
+require_extra_approval_for_unattributed_changes = true
+allowed_merge_methods = ["squash"]
+strict_status_checks = true
+required_checks = [{ context = "CI result", integration_id = 15368 }]

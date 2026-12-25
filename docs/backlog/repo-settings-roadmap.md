@@ -99,7 +99,7 @@ Merge individual keys in increasing precedence. **Enabled baseline → common se
 
 ## 2. Default branch protection
 
-Resume the [archived, unimplemented proposal](../../openspec/changes/archive/2026-12-25-add-github-branch-protection/proposal.md) as a new OpenSpec change; its spec is already in `openspec/specs/github-default-branch-protection/`. Keep protection opt-in. A settings-only run should never call ruleset endpoints.
+The create-only implementation resumes the [archived proposal](../../openspec/changes/archive/2026-12-25-add-github-branch-protection/proposal.md) in `resume-github-branch-protection`. Its spec is in `openspec/specs/github-default-branch-protection/`. Keep protection opt-in. A settings-only run should never call ruleset endpoints.
 
 - [ ] Run the proposed compatibility check on disposable repositories before implementing updates. Verify writable fields, bypass actors, protected settings and plan-limit responses. Fall back to create-only if safe updates cannot be demonstrated.
 - [ ] Target `~DEFAULT_BRANCH`. Prevent deletion and force pushes. Require PRs, conversation resolution and, where compatible, linear history. Use zero required approvals for solo maintainers. Preserve stronger existing requirements.
