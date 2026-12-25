@@ -28,6 +28,10 @@ cd dev-utils
 uv sync --locked
 ```
 
+With [just](https://just.systems/), `just` lists the same commands under standard names:
+`just sync`, `just check` (lint, format check, types, default tests), `just test-packaging`,
+`just build` and `just ci-checks` (all of the above plus the lock check, as CI runs them).
+
 If you use [direnv](https://direnv.net/), the tracked `.envrc` (`layout uv`)
 activates the project environment when you enter the directory. It is
 optional.

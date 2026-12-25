@@ -69,6 +69,9 @@ jobs:
           PYTHON_PATH: ${{ steps.py.outputs.python-path }}
         run: echo "UV_PYTHON=${PYTHON_PATH}" >> "$GITHUB_ENV"
 
+      - name: Set up just
+        uses: codespider/.github/.github/actions/setup-just@da0a35cc1ec561117477b1a9f42c96869c4a75b1 # v0.1.0
+
       - name: Show environment
         run: |
           python --version
@@ -79,11 +82,11 @@ jobs:
           uv python find
 
       - name: Check lockfile is up to date
-        run: uv lock --check
+        run: just lock-check
 
       - name: Install locked dependencies
         id: sync
-        run: uv sync --locked
+        run: just sync
 
       - name: Check interpreter and architecture
         id: interpreter
@@ -104,15 +107,15 @@ jobs:
       # one failure does not hide another; any failure fails the job.
       - name: Ruff lint
         if: ${{ !cancelled() && steps.sync.outcome == 'success' && steps.interpreter.outcome == 'success' }}
-        run: uv run ruff check .
+        run: just lint
 
       - name: Ruff format check
         if: ${{ !cancelled() && steps.sync.outcome == 'success' && steps.interpreter.outcome == 'success' }}
-        run: uv run ruff format --check .
+        run: just format-check
 
       - name: mypy
         if: ${{ !cancelled() && steps.sync.outcome == 'success' && steps.interpreter.outcome == 'success' }}
-        run: uv run mypy src tests
+        run: just typecheck
 
       - name: Check tracked files are unchanged
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
@@ -172,6 +175,9 @@ jobs:
           PYTHON_PATH: ${{ steps.py.outputs.python-path }}
         run: echo "UV_PYTHON=${PYTHON_PATH}" >> "$GITHUB_ENV"
 
+      - name: Set up just
+        uses: codespider/.github/.github/actions/setup-just@da0a35cc1ec561117477b1a9f42c96869c4a75b1 # v0.1.0
+
       - name: Show environment
         run: |
           python --version
@@ -191,7 +197,7 @@ jobs:
           zsh --version
 
       - name: Install locked dependencies
-        run: uv sync --locked
+        run: just sync
 
       - name: Check interpreter and architecture
         run: |
@@ -207,12 +213,10 @@ jobs:
               sys.exit(f"Interpreter is {platform.python_version()}, expected {expected}")
           PY
 
-      # UV_OFFLINE stops uv itself from reaching a package index. Network
-      # isolation of the code under test comes from the test suite's guards.
-      - name: Default test suite (offline)
-        env:
-          UV_OFFLINE: "1"
-        run: uv run pytest -q -rs
+      # The recipe sets UV_OFFLINE=1: it stops uv itself from reaching a package
+      # index. Network isolation of the code under test comes from the test suite's guards.
+      - name: Default test suite (offline) (just test)
+        run: just test
 
       - name: Check tracked files are unchanged
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
@@ -259,6 +263,9 @@ jobs:
           PYTHON_PATH: ${{ steps.py.outputs.python-path }}
         run: echo "UV_PYTHON=${PYTHON_PATH}" >> "$GITHUB_ENV"
 
+      - name: Set up just
+        uses: codespider/.github/.github/actions/setup-just@da0a35cc1ec561117477b1a9f42c96869c4a75b1 # v0.1.0
+
       - name: Show environment
         run: |
           python --version
@@ -269,7 +276,7 @@ jobs:
           uv python find
 
       - name: Install locked dependencies
-        run: uv sync --locked
+        run: just sync
 
       - name: Check interpreter and architecture
         run: |
@@ -290,12 +297,12 @@ jobs:
       # environments (resolving the declared runtime dependencies from the
       # package index) to run all three commands outside the checkout.
       - name: Packaging tests
-        run: uv run pytest -m packaging -rs
+        run: just test-packaging
 
       # The documented build of the checkout itself. dist/ is ignored by Git
       # and is not uploaded or published.
       - name: Build distributions
-        run: uv build
+        run: just build
 
       - name: Check tracked files are unchanged
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
@@ -312,41 +319,12 @@ jobs:
     # always(): a skipped aggregate would count as passing in branch
     # protection, so it must run (and fail) even when its needs did not pass.
     if: ${{ always() }}
-    # Required jobs. Keep this list and REQUIRED_JOBS below identical.
     needs: [quality, tests, packaging]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:
-      # Fails closed: an empty list, a mismatch between needs and
-      # REQUIRED_JOBS, or any result other than "success" (failure,
-      # cancelled, skipped, missing, empty, unknown) fails this check.
-      - name: Check required jobs
-        shell: bash
-        env:
-          REQUIRED_JOBS: quality tests packaging
-          NEEDS_JSON: ${{ toJSON(needs) }}
-        run: |
-          set -euo pipefail
-          read -r -a required <<< "${REQUIRED_JOBS}"
-          if [ "${#required[@]}" -eq 0 ]; then
-            echo "::error title=CI result::No required jobs are configured."
-            exit 1
-          fi
-          declared="$(jq -r 'keys | join(" ")' <<< "${NEEDS_JSON}")"
-          expected="$(printf '%s\n' "${required[@]}" | LC_ALL=C sort | paste -sd ' ' -)"
-          if [ "${declared}" != "${expected}" ]; then
-            echo "::error title=CI result::needs (${declared}) does not match REQUIRED_JOBS (${expected})."
-            exit 1
-          fi
-          failed=0
-          for job in "${required[@]}"; do
-            result="$(jq -r --arg job "${job}" '.[$job].result // "missing"' <<< "${NEEDS_JSON}")"
-            if [ "${result}" = "success" ]; then
-              echo "${job}: success"
-            else
-              echo "::error title=CI result::Required job '${job}' finished with '${result:-empty}'."
-              failed=1
-            fi
-          done
-          exit "${failed}"
+      - uses: codespider/.github/.github/actions/ci-result@da0a35cc1ec561117477b1a9f42c96869c4a75b1 # v0.1.0
+        with:
+          required-jobs: quality tests packaging
+          needs-json: ${{ toJSON(needs) }}
