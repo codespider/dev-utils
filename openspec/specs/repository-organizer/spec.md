@@ -518,12 +518,16 @@ A fast-forward SHALL NOT overwrite or remove a locally ignored file. If an incom
 - **THEN** it is `FAILED`, the local `local.env` content is unchanged, and HEAD is unchanged
 
 ### Requirement: Repository hooks are preserved
-`repo pull` SHALL NOT disable or override repository Git hooks; hooks that Git runs for a fast-forward merge SHALL run as with plain Git. The README SHALL state that bulk updates can run repository hooks and should only be used on trusted repositories.
+`repo pull` SHALL NOT disable or override repository Git hooks; hooks that Git runs for a fast-forward merge SHALL run as with plain Git. The repository organizer guide (`docs/repo.md`) SHALL state that bulk updates can run repository hooks and should only be used on trusted repositories.
 
 #### Scenario: Post-merge hook runs
 - **GIVEN** an eligible repository with an executable `post-merge` hook that writes a marker file outside the repository
 - **WHEN** the user runs `repo pull` and the repository is fast-forwarded
 - **THEN** the marker file exists
+
+#### Scenario: Hook warning is documented
+- **WHEN** `docs/repo.md` is read
+- **THEN** it states that `repo pull` can run repository hooks and should be used only on trusted repositories
 
 ### Requirement: Pull never performs destructive or unrelated operations
 `repo pull` SHALL NOT rebase, create merge commits, resolve conflicts, switch or create branches, stash, reset, delete branches, clean untracked files, initialise or update submodules, push, change remote HEAD symrefs, or write Git configuration including credential settings.
@@ -581,9 +585,16 @@ On interruption (SIGINT), `repo pull` SHALL start no further Git command once th
 - **THEN** the first is reported, the second is `INTERRUPTED` with HEAD unchanged, the third is not touched, the summary mentions 1 not processed, and the exit status is 130
 
 ### Requirement: Documented shell navigation
-The README SHALL document an opt-in `rcd` shell function for Bash and Zsh that selects a path from `repo ls` with fzf and changes the caller's directory, quoting the path, leaving the directory unchanged on cancellation or empty input, and printing a clear message when fzf is missing. No file outside the installation SHALL be modified to install it.
+The repository organizer guide (`docs/repo.md`) SHALL document an opt-in `rcd` shell function for Bash and Zsh, between the markers `<!-- rcd:begin -->` and `<!-- rcd:end -->`. The function SHALL select a path from `repo ls` with fzf and change the caller's directory, quoting the path, leaving the directory unchanged on cancellation or empty input, and printing a clear message when fzf is missing. No file outside the installation SHALL be modified to install it.
 
 #### Scenario: Documented function behaviour
 - **GIVEN** the documented function sourced in Bash and in Zsh with a stub `fzf` on `PATH`
 - **WHEN** the stub selects a repository path containing a space, then exits 130 (cancel), then `fzf` is removed from `PATH`
 - **THEN** the shell changes into the selected path, then stays in that directory, then prints that fzf is required and returns non-zero
+
+### Requirement: Single documented copy of the shell function
+The `rcd` function SHALL appear in exactly one documentation file, so that the tested text is the text users copy.
+
+#### Scenario: Single copy of the function
+- **WHEN** `README.md` and `docs/*.md` are searched for `<!-- rcd:begin -->`
+- **THEN** exactly one file, `docs/repo.md`, contains it, and the README links to that section instead of repeating the function
