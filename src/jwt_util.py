@@ -167,6 +167,8 @@ def decode_no_verify(token: str) -> tuple[dict[str, Any], dict[str, Any]]:
     payload = jwt.decode(
         token,
         algorithms=algorithms,
+        # Inspection only. _decode warns on stderr and --verify uses verify_with_jwks.
+        # nosemgrep: python.jwt.security.unverified-jwt-decode.unverified-jwt-decode
         options={"verify_signature": False, "verify_aud": False},
     )
     return header, payload

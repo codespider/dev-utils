@@ -8,9 +8,9 @@ The goal is to apply one policy across an owner’s repositories, including new 
 
 ## Current behaviour
 
-Without a configuration file, the CLI manages **only** `delete_branch_on_merge = true`. With a file, the baseline is off unless `baseline = true`. Omitted settings stay untouched unless inherited. Audit and plan are read-only. Enforcement happens when someone runs apply.
+The installed default.toml manages settings, protection and security. Use `--baseline-only` for merged branch cleanup alone. With a file, the baseline is off unless `baseline = true`. Omitted settings stay untouched unless inherited. Audit and plan are read-only. Enforcement happens when someone runs apply.
 
-The table lists all nine supported booleans. These are suggested consumer preferences for a solo maintainer using squash merges. Keep them out of the CLI defaults.
+The table lists all nine supported booleans. These are suggested consumer preferences for a solo maintainer using squash merges. See the packaged policy for current values.
 
 | Setting | Public | Private on GitHub Free | Reason |
 | --- | --- | --- | --- |

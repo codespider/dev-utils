@@ -1,6 +1,6 @@
 """Optional TOML configuration for ``repo settings``.
 
-Without a file the built-in baseline applies. With a file only the settings it
+Without a file the packaged policy applies. With a file only the settings it
 names are managed (plus the baseline when ``baseline = true``). Everything is
 validated before any GitHub request is made.
 """
@@ -28,7 +28,7 @@ SETTINGS = (
 )
 BASELINE: dict[str, bool] = {"delete_branch_on_merge": True}
 VERSION = 1
-_TOP = ("version", "baseline", "repository", "overrides", "protection")
+_TOP = ("version", "baseline", "repository", "overrides", "protection", "security")
 
 
 @dataclass(frozen=True)
@@ -39,6 +39,13 @@ class Config:
 
     protection: dict[str, Any] = field(default_factory=dict)
     protection_overrides: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    security: dict[str, Any] = field(default_factory=dict)
+    security_overrides: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def safeguards(self, name: str) -> dict[str, Any]:
+        policy = self.security | self.security_overrides.get(name.casefold(), {})
+        return {} if policy.get("mode") == "unmanaged" else policy
 
     def policy(self, full_name: str) -> dict[str, Any]:
         values = self.protection | self.protection_overrides.get(
@@ -96,6 +103,8 @@ def parse(data: dict[str, Any]) -> Config:
     repository = _settings(data.get("repository", {}), "repository")
     overrides: dict[str, dict[str, bool]] = {}
     protection = _protection(data.get("protection", {}), "protection")
+    security = _security(data.get("security", {}), "security")
+    sec_overrides = {}
     policies = {}
     for name, raw in _table(data.get("overrides", {}), "overrides").items():
         label = f'overrides."{name}"'
@@ -107,7 +116,7 @@ def parse(data: dict[str, Any]) -> Config:
             ) from None
         table = _table(raw, label)
         for key in table:
-            if key not in ("repository", "protection"):
+            if key not in ("repository", "protection", "security"):
                 raise _unknown(f"{label}.{key}")
         folded = name.casefold()
         if folded in overrides:
@@ -118,18 +127,26 @@ def parse(data: dict[str, Any]) -> Config:
         overrides[folded] = _settings(
             table.get("repository", {}), f"{label}.repository"
         )
+        if "security" in table:
+            sec_overrides[folded] = _security(
+                table["security"], f"{label}.security", security
+            )
         if "protection" in table:
             policies[folded] = _protection(
                 table["protection"], f"{label}.protection", protection
             )
-    return Config(baseline, repository, overrides, protection, policies)
+    return Config(
+        baseline, repository, overrides, protection, policies, security, sec_overrides
+    )
 
 
 def load(path: str | None) -> Config:
-    """Load ``--config FILE``; with no file, only the baseline is managed."""
-    if path is None:
-        return Config(True, {}, {})
-    file = Path(path).expanduser()
+    """Load ``--config FILE``; otherwise use the installed policy."""
+    file = (
+        Path(__file__).with_name("default.toml")
+        if path is None
+        else Path(path).expanduser()
+    )
     try:
         with file.open("rb") as handle:
             data = tomllib.load(handle)
@@ -222,3 +239,35 @@ def _protection(
                     f"{path}.require_pull_request=false conflicts with {field_name}."
                 )
     return result
+
+
+SECURITY_KEYS = (
+    "secret_scanning",
+    "push_protection",
+    "dependabot_alerts",
+    "dependabot_security_updates",
+    "private_vulnerability_reporting",
+    "codeql",
+)
+
+
+def _security(
+    value: Any, path: str, base: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    table = _table(value, path)
+    for key, item in table.items():
+        if key == "mode":
+            if item not in ("auto", "required", "unmanaged"):
+                raise UsageProblem(f"Invalid {path}.mode")
+        elif key not in SECURITY_KEYS:
+            raise _unknown(f"{path}.{key}")
+        elif not isinstance(item, bool):
+            raise UsageProblem(f"{path}.{key} must be boolean")
+    merged = (base or {}) | table
+    for child, parent in (
+        ("push_protection", "secret_scanning"),
+        ("dependabot_security_updates", "dependabot_alerts"),
+    ):
+        if merged.get(child) and merged.get(parent) is False:
+            raise UsageProblem(f"{path}.{child} requires {parent}")
+    return table

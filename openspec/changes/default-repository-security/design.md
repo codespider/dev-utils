@@ -1,0 +1,1 @@
+Use a package resource adjacent to the module, including in wheels. Ignore working directory files. Check security feature availability from the GitHub API instead of assuming a subscription. Recheck identity and permissions, check drift and verify enablement without repeating writes. Existing rulesets remain create-only.

@@ -18,7 +18,10 @@ with an emphasis on predictable behaviour and safe defaults.
 | `jwt-decode` | Read the header and claims of a JSON Web Token, and optionally verify its signature and claims against a JWKS | [docs/jwt-decode.md](docs/jwt-decode.md) |
 
 `repo settings` also audits and applies GitHub repository settings across many
-repositories; see [docs/repo-settings.md](docs/repo-settings.md).
+repositories. The [packaged policy](src/repo_organizer/settings/default.toml)
+includes merge settings, protection and security. Run `repo settings plan`
+with the intended targets before applying. Use `--baseline-only` for the
+previous cleanup-only behaviour. See [docs/repo-settings.md](docs/repo-settings.md).
 
 ## Installation
 

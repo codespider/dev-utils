@@ -22,8 +22,16 @@ repo settings apply owner/repository
 - `plan` shows the changes `apply` would make. It never writes.
 - `apply` shows the plan, asks once, writes, then re-reads to verify.
 
-With no configuration the only setting managed is
-`delete_branch_on_merge = true`.
+**Default behaviour changed.** All three commands now use the installed
+[default.toml](../src/repo_organizer/settings/default.toml) when no file is
+specified. Preview with `plan` before running `apply`, especially in scripts
+that use `--yes --all`. Use `--baseline-only` for the previous behaviour.
+
+The default disables Wiki and Projects, enables automatic branch cleanup
+and branch updates, and selects squash-only merges. It also checks branch
+protection and security. Before applying, make sure every target has a
+workflow reporting `CI result`. Otherwise a new ruleset can block merges.
+Use a custom policy for projects that need different settings.
 
 ## Prerequisites
 
@@ -71,10 +79,9 @@ request to GitHub.
 |---|---|---|
 | `delete_branch_on_merge` | `true` | Cheap and reversible; removes a pull request's branch after merging and does not affect direct pushes |
 
-Everything else is opt-in: merge methods, Wiki, Projects, Issues and the other
-settings are preferences, so they change only when you configure them.
-Zero-configuration `apply` sends at most `{"delete_branch_on_merge": true}`
-to each repository that needs it. An explicit `[protection]` table enables ruleset inspection and creation.
+Use `--baseline-only` to limit any command to this one setting. It cannot
+be combined with `--config`. Neither option reads policy from the working
+directory automatically.
 
 ## Configuration
 
@@ -197,18 +204,16 @@ is 1.
 
 ## Default branch protection
 
-With no configuration, "Already compliant" covers only automatic deletion of
-merged PR branches. To protect the default branch, pass a policy explicitly.
-The [shared CI example](../examples/protect-default-branch.toml) requires
+The packaged policy requires
 squash merges, resolved conversations, linear history and an up-to-date
 `CI result` from GitHub Actions. It also prevents deletion and force pushes.
 First let the check run. A check that never reports can prevent every merge.
 Review the enabled merge strategies before requiring squash.
 
 ```bash
-repo settings audit --all --config examples/protect-default-branch.toml
-repo settings plan owner/repository --config examples/protect-default-branch.toml
-repo settings apply owner/repository --config examples/protect-default-branch.toml
+repo settings audit --all
+repo settings plan owner/repository
+repo settings apply owner/repository
 ```
 
 A minimal policy can protect branches without requiring CI.
@@ -267,6 +272,48 @@ and ruleset absence, then sends one POST and verifies by ID before any
 ordinary settings PATCH. These operations are sequential and have no
 automatic rollback. If verification fails, inspect GitHub before retrying.
 The CLI does not change legacy protection or check run history.
+
+## Security settings
+
+The default policy asks GitHub to enable six features. A custom file
+replaces the entire packaged policy. For example, this file limits a run
+to security settings and leaves the repository and branch settings alone.
+
+```toml
+version = 1
+
+[security]
+mode = "auto"
+secret_scanning = true
+push_protection = true
+dependabot_alerts = true
+dependabot_security_updates = true
+private_vulnerability_reporting = true
+codeql = true
+
+[overrides."owner/exception".security]
+mode = "unmanaged"
+```
+
+- True requests enablement. False leaves a feature unmanaged and never disables it.
+  Push protection requires secret scanning. Security updates require alerts.
+  Omitted prerequisites are included automatically.
+- `auto` reports unavailable features separately. For private repos, hidden
+  scanning fields and unavailable CodeQL setup can mean a plan restriction
+  or limited feature visibility. Private vulnerability reporting applies to
+  public repositories. `required` blocks the repository if a feature is
+  unavailable. `unmanaged` avoids security requests.
+- Administration and security access may be required. An unexpected error
+  fails the repository. Missing alerts on a confirmed admin's repository
+  trigger an enable request. CodeQL default setup is left alone if existing
+  CodeQL analysis is detected. An existing analysis is historical evidence,
+  not a guarantee that an advanced workflow is still running.
+- Enablement can trigger scans, consume Actions minutes and generate update
+  PRs. Each feature is read back after writing. A pending asynchronous
+  activation can exit 1. Audit again before reapplying.
+- The JSON `security` object lists each requested feature and its state.
+  Security operations occur after any ruleset creation and before the
+  ordinary repository PATCH. There is no rollback of completed writes.
 
 ## JSON output
 

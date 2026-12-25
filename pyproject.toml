@@ -83,3 +83,6 @@ addopts = "-m 'not packaging' --strict-markers --strict-config"
 markers = [
     "packaging: builds and installs the wheel in an isolated environment (run with -m packaging)",
 ]
+
+[tool.setuptools.package-data]
+"repo_organizer.settings" = ["default.toml"]

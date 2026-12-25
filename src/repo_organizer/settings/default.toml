@@ -1,4 +1,4 @@
-# Opt in only after the CI result workflow is reporting.
+# Run the CI result workflow before applying this policy.
 version = 1
 baseline = true
 
@@ -24,3 +24,12 @@ require_extra_approval_for_unattributed_changes = true
 allowed_merge_methods = ["squash"]
 strict_status_checks = true
 required_checks = [{ context = "CI result", integration_id = 15368 }]
+
+[security]
+mode = "auto"
+secret_scanning = true
+push_protection = true
+dependabot_alerts = true
+dependabot_security_updates = true
+private_vulnerability_reporting = true
+codeql = true

@@ -1,10 +1,9 @@
 """Exercise the real CLI with scripted GitHub responses only."""
 
 import json
-from pathlib import Path
 
 import pytest
-from settings_support import Script
+from settings_support import Script, repo_body
 
 from repo_organizer.settings import github
 
@@ -227,7 +226,7 @@ def test_check_binding(gh, run):
 
 def test_baseline_explains_scope(gh, run_repo):
     gh.get("o/r", delete_branch_on_merge=True)
-    result = run_repo("settings", "audit", "o/r")
+    result = run_repo("settings", "audit", "o/r", "--baseline-only")
     assert result.exit_code == 0
     assert "Branch protection is not checked" in result.stdout
 
@@ -250,12 +249,25 @@ def test_both_writes(gh, run):
     assert record(result)["protection"]["status"] == "created"
 
 
-def test_example(gh, run_repo):
-    path = (
-        Path(__file__).resolve().parents[1] / "examples" / "protect-default-branch.toml"
-    )
-    gh.get("o/r", delete_branch_on_merge=True).expect("GET", LIST, [])
-    args = ["o/r", "--config", str(path), "--json"]
+def test_packaged_policy(gh, run_repo):
+    def inspect_repo(rules, **values):
+        repo = repo_body("o/r", delete_branch_on_merge=True, **values)
+        repo["security_and_analysis"] = {
+            key: {"status": "enabled"}
+            for key in ("secret_scanning", "secret_scanning_push_protection")
+        }
+        gh.expect("GET", "repos/o/r", repo).expect("GET", LIST, rules)
+        if rules:
+            gh.expect("GET", DETAIL, SUMMARY | body)
+        gh.expect("GET", "repos/o/r/vulnerability-alerts", None)
+        gh.expect("GET", "repos/o/r/automated-security-fixes", {"enabled": True})
+        gh.expect("GET", "repos/o/r/private-vulnerability-reporting", {"enabled": True})
+        gh.expect(
+            "GET", "repos/o/r/code-scanning/default-setup", {"state": "configured"}
+        )
+
+    inspect_repo([])
+    args = ["o/r", "--json"]
     result = run_repo("settings", "plan", *args)
     assert result.exit_code == 0
     assert {c["setting"]: c["to"] for c in record(result)["changes"]} == {
@@ -272,13 +284,11 @@ def test_example(gh, run_repo):
     assert rules["required_status_checks"]["required_status_checks"] == [
         {"context": "CI result", "integration_id": 15368}
     ]
-    gh.get(
-        "o/r",
-        delete_branch_on_merge=True,
+    inspect_repo(
+        [SUMMARY],
         has_wiki=False,
         has_projects=False,
         allow_merge_commit=False,
         allow_rebase_merge=False,
-    ).expect("GET", LIST, [SUMMARY])
-    gh.expect("GET", DETAIL, SUMMARY | body)
+    )
     assert run_repo("settings", "audit", *args).exit_code == 0
