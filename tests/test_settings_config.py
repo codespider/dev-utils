@@ -14,8 +14,12 @@ def write(tmp_path, text):
     return str(path)
 
 
-def test_no_file_uses_only_the_baseline():
-    assert config.load(None).desired("o/r") == {"delete_branch_on_merge": True}
+def test_no_file_uses_packaged_policy():
+    cfg = config.load(None)
+    assert cfg.desired("o/r")["delete_branch_on_merge"]
+    assert not cfg.desired("o/r")["has_wiki"]
+    assert cfg.policy("o/r")["required_checks"][0]["context"] == "CI result"
+    assert all(cfg.safeguards("o/r")[key] for key in config.SECURITY_KEYS)
 
 
 def test_file_manages_only_what_it_names(tmp_path):

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..errors import UsageProblem
-from . import github, rulesets
+from . import github, rulesets, security
 from .config import SETTINGS, Config
 from .github import GitHubError, parse_full_name
 
@@ -199,6 +199,8 @@ class Repo:
     archived: bool
     admin: bool | None  # None: GitHub did not say
     settings: dict[str, bool | None]
+    private: bool = False
+    analysis: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -212,6 +214,7 @@ class Outcome:
     errors: list[str] = field(default_factory=list)
     desired: dict[str, bool] = field(default_factory=dict)
     repo: Repo | None = None
+    security: security.Plan | None = None
     protection: rulesets.Plan | None = None
     fatal: bool = False  # a global failure (auth, rate limit) stopped the run here
 
@@ -265,6 +268,10 @@ def parse_repo(body: Any) -> Repo:
         body.get("archived") is True,
         admin if isinstance(admin, bool) else None,
         settings,
+        body.get("private") is True,
+        body["security_and_analysis"]
+        if isinstance(body.get("security_and_analysis"), dict)
+        else {},
     )
 
 
@@ -329,6 +336,20 @@ def inspect(name: str, config: Config, expected_id: int | None = None) -> Outcom
         elif plan.status == "create":
             outcome.status = "changes"
         elif plan.status == "unsupported" and outcome.status == "compliant":
+            outcome.status = "skipped"
+    safeguards = config.safeguards(repo.full_name)
+    if safeguards and outcome.status not in FAILED_STATUSES:
+        sec = security.inspect(
+            repo.full_name, safeguards, repo.private, repo.analysis, repo.admin is True
+        )
+        outcome.security = sec
+        if sec.unsupported and safeguards.get("mode") == "required":
+            outcome.status = "blocked"
+            outcome.errors.append("Required security features unavailable.")
+            outcome.appliable = "no"
+        elif sec.pending:
+            outcome.status = "changes"
+        elif sec.unsupported and outcome.status == "compliant":
             outcome.status = "skipped"
     return outcome
 
@@ -439,11 +460,23 @@ def _apply_one(outcome: Outcome) -> None:
         why = "is missing" if outcome.appliable == "no" else "could not be confirmed"
         outcome.errors.append(f"cannot apply: administrative permission {why}")
         return
-    found = drift(planned, read_repo(outcome.name), outcome.desired)
+    fresh = read_repo(outcome.name)
+    found = drift(planned, fresh, outcome.desired)
     if found:
         outcome.status, reason = found
         outcome.errors.append(reason)
         return
+    sec = outcome.security
+    if sec and sec.pending:
+        checked = security.inspect(
+            outcome.name, sec.policy, fresh.private, fresh.analysis, True
+        )
+        if fresh.private != planned.private or checked.states != sec.states:
+            outcome.status = "changed-since-plan"
+            outcome.errors.append(
+                "Security settings or visibility changed since planning."
+            )
+            return
     plan = outcome.protection
     if plan and plan.status == "create":
         try:
@@ -456,7 +489,7 @@ def _apply_one(outcome: Outcome) -> None:
             outcome.status = "blocked"
             outcome.errors.append("Protection blocked. No changes made.")
             return
-        if not outcome.changes:
+        if not outcome.changes and not (sec and sec.pending):
             outcome.status = (
                 "applied"
                 if plan.status == "created"
@@ -469,6 +502,13 @@ def _apply_one(outcome: Outcome) -> None:
                 outcome.status, reason = found
                 outcome.errors.append(reason)
                 return
+    if sec and sec.pending:
+        _apply_security(outcome, planned, sec)
+        if outcome.status != "changes":
+            return
+        if not outcome.changes:
+            outcome.status = "applied"
+            return
     reply = github.request(
         "PATCH",
         f"repos/{outcome.name}",
@@ -476,6 +516,39 @@ def _apply_one(outcome: Outcome) -> None:
     )
     outcome.status = "unverified"  # until a re-read confirms it
     _verify(outcome, planned.id, reply)
+
+
+def _apply_security(outcome: Outcome, planned: Repo, sec: security.Plan) -> None:
+    for key in sec.pending:
+        current = read_repo(outcome.name)
+        problem = drift(planned, current, outcome.desired)
+        if problem or current.private != planned.private:
+            outcome.status = "changed-since-plan"
+            outcome.errors.append(problem[1] if problem else "Visibility changed.")
+            return
+        security.enable(outcome.name, key)
+        outcome.status = "unverified"
+        sec.states[key] = "verification pending"
+        for delay in (0.0, *VERIFY_DELAYS):
+            if delay:
+                _sleep(delay)
+            fresh = read_repo(outcome.name)
+            problem = drift(planned, fresh, outcome.desired)
+            if problem or fresh.private != planned.private:
+                outcome.errors.append(problem[1] if problem else "Visibility changed.")
+                return
+            if (
+                security.read_state(
+                    outcome.name, key, fresh.private, fresh.analysis, True
+                )
+                == "enabled"
+            ):
+                sec.states[key] = "enabled"
+                outcome.status = "changes"
+                break
+        else:
+            outcome.errors.append(f"GitHub has not confirmed {key}. Audit again later.")
+            return
 
 
 def _sleep(seconds: float) -> None:

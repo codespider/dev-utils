@@ -31,6 +31,8 @@ def sleeps(monkeypatch):
 @pytest.fixture
 def run(run_repo):
     def runner(*args, input=None):
+        if "--config" not in args and args:
+            args = (*args, "--baseline-only")
         return run_repo("settings", *args, input=input)
 
     return runner
@@ -96,7 +98,7 @@ def test_audit_and_plan_agree(run, gh):
     assert cfg is None
 
 
-def test_zero_config_touches_only_delete_branch_on_merge(run, gh):
+def test_baseline_only_touches_only_delete_branch_on_merge(run, gh):
     gh.get("o/r", allow_merge_commit=True, has_wiki=True, has_issues=False)
     result = json.loads(run("plan", "--json", "o/r").stdout)
     (repo,) = result["repositories"]
@@ -416,7 +418,7 @@ def test_same_repository_seen_twice_is_processed_once(gh):
     from repo_organizer.settings import config
 
     gh.get("o/a", id=5).get("O/a", id=5)
-    outcomes = service.inspect_all(["o/a", "O/a"], config.load(None))
+    outcomes = service.inspect_all(["o/a", "O/a"], config.Config(True, {}, {}))
     assert [o.status for o in outcomes] == ["changes", "skipped"]
     assert "same repository as o/a" in outcomes[1].skipped[0]
 

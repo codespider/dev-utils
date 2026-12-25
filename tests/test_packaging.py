@@ -628,6 +628,7 @@ def test_wheel_contains_settings_package(wheel: Path) -> None:
         names = set(zf.namelist())
     for module in ("__init__", "cli", "config", "github", "service"):
         assert f"repo_organizer/settings/{module}.py" in names, module
+    assert "repo_organizer/settings/default.toml" in names
 
 
 def test_installed_settings_command(venv, tmp_path):
@@ -659,6 +660,7 @@ def test_installed_settings_command(venv, tmp_path):
         "settings",
         "plan",
         "o/r",
+        "--baseline-only",
         cwd=outside,
         extra_env={
             "PATH": f"{bin_dir}{os.pathsep}{venv / 'bin'}{os.pathsep}/usr/bin:/bin"
@@ -672,6 +674,7 @@ def test_installed_settings_command(venv, tmp_path):
         "settings",
         "audit",
         "o/r",
+        "--baseline-only",
         cwd=outside,
         extra_env={
             "PATH": f"{bin_dir}{os.pathsep}{venv / 'bin'}{os.pathsep}/usr/bin:/bin"

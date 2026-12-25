@@ -314,17 +314,32 @@ jobs:
             exit 1
           fi
 
+  gitleaks:
+    permissions:
+      contents: read
+    uses: codespider/.github/.github/workflows/secrets.yml@da0a35cc1ec561117477b1a9f42c96869c4a75b1 # v0.1.0
+
+  zizmor:
+    permissions:
+      contents: read
+    uses: codespider/.github/.github/workflows/zizmor.yml@da0a35cc1ec561117477b1a9f42c96869c4a75b1 # v0.1.0
+
+  sast:
+    permissions:
+      contents: read
+    uses: codespider/.github/.github/workflows/sast.yml@da0a35cc1ec561117477b1a9f42c96869c4a75b1 # v0.1.0
+
   ci-result:
     name: CI result
     # always(): a skipped aggregate would count as passing in branch
     # protection, so it must run (and fail) even when its needs did not pass.
     if: ${{ always() }}
-    needs: [quality, tests, packaging]
+    needs: [quality, tests, packaging, gitleaks, zizmor, sast]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:
       - uses: codespider/.github/.github/actions/ci-result@da0a35cc1ec561117477b1a9f42c96869c4a75b1 # v0.1.0
         with:
-          required-jobs: quality tests packaging
+          required-jobs: quality tests packaging gitleaks zizmor sast
           needs-json: ${{ toJSON(needs) }}

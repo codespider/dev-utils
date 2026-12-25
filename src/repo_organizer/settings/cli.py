@@ -19,9 +19,9 @@ from .service import FAILED_STATUSES, Outcome
 HELP = """Audit, plan and apply GitHub repository settings.
 
 Works on remote repositories through an authenticated GitHub CLI (`gh auth login`);
-no local clone is needed. Without --config only the baseline is managed:
-delete_branch_on_merge = true. Use [protection] in TOML to audit or create
-a default-branch ruleset. See docs/repo-settings.md.
+no local clone is needed. The packaged default.toml manages repository settings,
+branch protection and security. Pass --baseline-only for merged-branch cleanup
+alone, or --config FILE for an independent policy. See docs/repo-settings.md.
 
 Exit status: 0 success, 1 a repository or GitHub operation failed (or apply was
 declined), 2 invalid usage or configuration, 3 audit found drift, 130 interrupted.
@@ -84,7 +84,12 @@ def target_options[F: Callable[..., object]](func: F) -> F:
             "--config",
             "config_path",
             metavar="FILE",
-            help="TOML settings file (default: built-in baseline).",
+            help="Use this TOML instead of packaged default.toml.",
+        ),
+        click.option(
+            "--baseline-only",
+            is_flag=True,
+            help="Only delete branches after merge.",
         ),
         click.option(
             "--json", "as_json", is_flag=True, help="Print one JSON document on stdout."
@@ -137,6 +142,7 @@ def _document(command: str, outcomes: list[Outcome], resolved: service.Resolved)
                 "skipped": o.skipped,
                 "unreadable": o.unreadable,
                 "errors": o.errors,
+                **({"security": o.security.states} if o.security else {}),
                 **(
                     {
                         "protection": {
@@ -181,6 +187,9 @@ def _render(
             echo(
                 f"  {mark} {c.setting:<24} {str(c.old).lower()} -> {str(c.new).lower()}"
             )
+        if o.security:
+            for key, state in o.security.states.items():
+                echo(f"  Security {key}: {state}")
         if o.protection:
             plan = o.protection
             echo(f"  Protection {plan.name}: {plan.status}")
@@ -247,6 +256,7 @@ def _run(
     exclude: tuple[str, ...],
     include_forks: bool,
     config_path: str | None,
+    baseline_only: bool,
     as_json: bool,
     yes: bool = False,
 ) -> int:
@@ -258,9 +268,17 @@ def _run(
         exclude=exclude,
         include_forks=include_forks,
     )
-    config = config_mod.load(config_path)
+    if baseline_only and config_path is not None:
+        raise UsageProblem("--baseline-only and --config are mutually exclusive.")
+    config = (
+        config_mod.Config(True, {}, {})
+        if baseline_only
+        else config_mod.load(config_path)
+    )
 
-    if config_path is None and not as_json:
+    if not baseline_only and config_path is None and not as_json:
+        click.echo("Using default.toml (repository, protection and security).")
+    if baseline_only and not as_json:
         click.echo(
             "Baseline only: delete_branch_on_merge. Branch protection is "
             "not checked without a [protection] policy in --config."
@@ -344,6 +362,7 @@ def audit(
     exclude: tuple[str, ...],
     include_forks: bool,
     config_path: str | None,
+    baseline_only: bool,
     as_json: bool,
 ) -> int:
     """Compare repositories with the desired settings (read-only; exit 3 on drift)."""
@@ -355,6 +374,7 @@ def audit(
         exclude=exclude,
         include_forks=include_forks,
         config_path=config_path,
+        baseline_only=baseline_only,
         as_json=as_json,
     )
 
@@ -369,6 +389,7 @@ def plan(
     exclude: tuple[str, ...],
     include_forks: bool,
     config_path: str | None,
+    baseline_only: bool,
     as_json: bool,
 ) -> int:
     """Show the changes `apply` would make (read-only; exit 0 even with changes)."""
@@ -380,6 +401,7 @@ def plan(
         exclude=exclude,
         include_forks=include_forks,
         config_path=config_path,
+        baseline_only=baseline_only,
         as_json=as_json,
     )
 
@@ -395,6 +417,7 @@ def apply(
     exclude: tuple[str, ...],
     include_forks: bool,
     config_path: str | None,
+    baseline_only: bool,
     as_json: bool,
     yes: bool,
 ) -> int:
@@ -407,6 +430,7 @@ def apply(
         exclude=exclude,
         include_forks=include_forks,
         config_path=config_path,
+        baseline_only=baseline_only,
         as_json=as_json,
         yes=yes,
     )
