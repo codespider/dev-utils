@@ -8,7 +8,7 @@ validated before any GitHub request is made.
 from __future__ import annotations
 
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +28,7 @@ SETTINGS = (
 )
 BASELINE: dict[str, bool] = {"delete_branch_on_merge": True}
 VERSION = 1
-_TOP = ("version", "baseline", "repository", "overrides")
+_TOP = ("version", "baseline", "repository", "overrides", "protection")
 
 
 @dataclass(frozen=True)
@@ -36,6 +36,15 @@ class Config:
     baseline: bool
     repository: dict[str, bool]
     overrides: dict[str, dict[str, bool]]  # keyed by case-folded OWNER/REPO
+
+    protection: dict[str, Any] = field(default_factory=dict)
+    protection_overrides: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def policy(self, full_name: str) -> dict[str, Any]:
+        values = self.protection | self.protection_overrides.get(
+            full_name.casefold(), {}
+        )
+        return {} if values.get("mode") == "unmanaged" else values
 
     def desired(self, full_name: str) -> dict[str, bool]:
         """The values to enforce for one repository (later layers win)."""
@@ -46,11 +55,6 @@ class Config:
 
 
 def _unknown(path: str) -> UsageProblem:
-    if path == "protection" or path.endswith(".protection"):
-        return UsageProblem(
-            f"Configuration key `{path}` is not supported by this version of "
-            "`repo settings`."
-        )
     return UsageProblem(f"Unknown configuration key `{path}`.")
 
 
@@ -91,6 +95,8 @@ def parse(data: dict[str, Any]) -> Config:
         raise UsageProblem("Configuration `baseline` must be true or false.")
     repository = _settings(data.get("repository", {}), "repository")
     overrides: dict[str, dict[str, bool]] = {}
+    protection = _protection(data.get("protection", {}), "protection")
+    policies = {}
     for name, raw in _table(data.get("overrides", {}), "overrides").items():
         label = f'overrides."{name}"'
         try:
@@ -101,7 +107,7 @@ def parse(data: dict[str, Any]) -> Config:
             ) from None
         table = _table(raw, label)
         for key in table:
-            if key != "repository":
+            if key not in ("repository", "protection"):
                 raise _unknown(f"{label}.{key}")
         folded = name.casefold()
         if folded in overrides:
@@ -112,7 +118,11 @@ def parse(data: dict[str, Any]) -> Config:
         overrides[folded] = _settings(
             table.get("repository", {}), f"{label}.repository"
         )
-    return Config(baseline, repository, overrides)
+        if "protection" in table:
+            policies[folded] = _protection(
+                table["protection"], f"{label}.protection", protection
+            )
+    return Config(baseline, repository, overrides, protection, policies)
 
 
 def load(path: str | None) -> Config:
@@ -130,3 +140,85 @@ def load(path: str | None) -> Config:
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
         raise UsageProblem(f"Invalid TOML in {file}: {exc}") from exc
     return parse(data)
+
+
+def _nonblank(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip()) and value.isprintable()
+
+
+def _checks(value: Any, path: str) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        raise UsageProblem(f"{path} must be an array.")
+    checks: dict[str, dict[str, Any]] = {}
+    for item in value:
+        check = {"context": item} if isinstance(item, str) else _table(item, path)
+        if set(check) - {"context", "integration_id"} or not _nonblank(
+            check.get("context")
+        ):
+            raise UsageProblem(f"{path} needs a context and optional integration_id.")
+        app = check.get("integration_id", 1)
+        if type(app) is not int or app <= 0:
+            raise UsageProblem(f"{path}.integration_id must be a positive integer.")
+        if check["context"] in checks:
+            raise UsageProblem(f"Duplicate context in {path}.")
+        checks[check["context"]] = check
+    return list(checks.values())
+
+
+EXTRA_APPROVAL = "require_extra_approval_for_unattributed_changes"
+PR_FIELDS = {
+    "required_approvals": "required_approving_review_count",
+    "require_conversation_resolution": "required_review_thread_resolution",
+    EXTRA_APPROVAL: EXTRA_APPROVAL,
+    "allowed_merge_methods": "allowed_merge_methods",
+}
+SIMPLE_RULES = {
+    "prevent_deletion": "deletion",
+    "prevent_force_push": "non_fast_forward",
+    "require_linear_history": "required_linear_history",
+}
+
+
+def _protection(
+    value: Any, path: str, base: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    result = {}
+    for key, item in _table(value, path).items():
+        label = f"{path}.{key}"
+        if key == "mode":
+            valid = item in ("auto", "required", "unmanaged")
+        elif key == "name":
+            valid = _nonblank(item)
+        elif key == "enforcement":
+            valid = item in ("active", "disabled")
+        elif key == "required_approvals":
+            valid = type(item) is int and 0 <= item <= 10
+        elif key == "required_checks":
+            result[key] = _checks(item, label)
+            continue
+        elif key == "allowed_merge_methods":
+            valid = (
+                isinstance(item, list)
+                and bool(item)
+                and all(x in ("squash", "merge", "rebase") for x in item)
+                and len(set(item)) == len(item)
+            )
+        elif (
+            key in SIMPLE_RULES
+            or key in PR_FIELDS
+            or key in ("require_pull_request", "strict_status_checks")
+        ):
+            valid = isinstance(item, bool)
+        else:
+            raise _unknown(label)
+        if not valid:
+            raise UsageProblem(f"Invalid configuration value for {label}.")
+        result[key] = item
+    merged = (base or {}) | result
+    if merged.get("require_pull_request") is False:
+        for field_name in PR_FIELDS:
+            if field_name in merged:
+                raise UsageProblem(
+                    f"{path}.require_pull_request=false conflicts with {field_name}."
+                )
+    return result

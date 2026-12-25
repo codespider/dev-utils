@@ -68,7 +68,7 @@ has_projects = true
         ('version = 1\n[repository]\nhas_wiki = "no"\n', "repository.has_wiki"),
         ("version = 1\n[repository]\nhas_wiki = 0\n", "repository.has_wiki"),
         ("version = 1\n[repository]\nhas_discussions = true\n", "has_discussions"),
-        ("version = 1\n[protection]\nmode = 'auto'\n", "not supported by this version"),
+        ("version = 1\n[protection]\nmode = 'bad'\n", "protection.mode"),
         ('version = 1\n[overrides."o/r".protection]\nmode = "x"\n', "protection"),
         ('version = 1\n[overrides."bad".repository]\nhas_wiki = true\n', "OWNER/REPO"),
         ('version = 1\n[overrides."o/r".other]\nx = 1\n', "other"),
