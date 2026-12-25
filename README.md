@@ -17,6 +17,9 @@ with an emphasis on predictable behaviour and safe defaults.
 | `git-branch-cleanup` | Preview and safely remove local branches whose upstream is gone and whose commits are already merged | [docs/git-branch-cleanup.md](docs/git-branch-cleanup.md) |
 | `jwt-decode` | Read the header and claims of a JSON Web Token, and optionally verify its signature and claims against a JWKS | [docs/jwt-decode.md](docs/jwt-decode.md) |
 
+`repo settings` also audits and applies GitHub repository settings across many
+repositories; see [docs/repo-settings.md](docs/repo-settings.md).
+
 ## Installation
 
 You need:

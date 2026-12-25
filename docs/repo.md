@@ -23,6 +23,7 @@ repo status                           # offline overview
 repo pull --dry-run                   # local eligibility checks only
 repo pull                             # fetch and fast-forward eligible checkouts
 repo clone git@github.com:codespider/dev-utils.git
+repo settings plan owner/repository   # remote GitHub settings, see the guide
 repo --root ~/src --layout hierarchical ls
 ```
 
@@ -219,6 +220,12 @@ On Ctrl-C the checkout being processed is reported as `INTERRUPTED`,
 remaining checkouts are not started, and the summary says how many were not
 processed. Check the interrupted checkout with `git status`.
 
+## Repository settings
+
+`repo settings audit|plan|apply` manages GitHub repository settings on github.com.
+It needs the GitHub CLI instead of a local checkout, ignores `--root` and
+`--layout`, and is described in [Repository settings](repo-settings.md).
+
 ## Exit status
 
 | Status | Meaning |
@@ -227,6 +234,9 @@ processed. Check the interrupted checkout with `git status`.
 | 1 | A repository operation failed (`FAILED` lines, `status` error rows, clone failure, destination exists, Git missing or older than 2.36) |
 | 2 | Invalid usage or configuration (bad option or layout, missing or unreadable root, root is a repository, rejected clone URL) |
 | 130 | Interrupted |
+
+`repo settings audit` additionally exits 3 when it finds drift or cannot verify compliance; no other
+subcommand does (see [Repository settings](repo-settings.md#exit-status)).
 
 ## Shell navigation (`rcd`)
 

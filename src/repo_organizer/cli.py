@@ -20,6 +20,7 @@ from . import urls
 from .config import LAYOUTS, Root, resolve_root, validate_root
 from .discovery import Discovery, discover
 from .errors import OperationFailed, UsageProblem
+from .settings.cli import settings
 
 HELP = """Discover, list, clone, inspect and safely update Git repositories.
 
@@ -197,3 +198,6 @@ def pull(opts: Options, dry_run: bool) -> int:
     if report.interrupted:
         return 130
     return 1 if report.failed else 0
+
+
+main.add_command(settings)

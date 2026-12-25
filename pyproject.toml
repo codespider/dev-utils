@@ -47,7 +47,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 py-modules = ["jwt_util"]
-packages = ["git_branch_cleanup", "git_common", "repo_organizer"]
+packages = ["git_branch_cleanup", "git_common", "repo_organizer", "repo_organizer.settings"]
 
 [tool.setuptools.package-dir]
 "" = "src"
